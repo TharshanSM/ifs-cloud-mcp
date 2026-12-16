@@ -97,13 +97,13 @@ require("./live")(ok, has, lacks).then(() => mcp([
   has(ins, "run ifs_env_check: it says which tools work with that environment's IFS release", "instructions: check an environment first");
   const tl = byId[2].result.tools;
   ok(tl.map((t) => t.name).join() === "ifs_env_status,ifs_env_setup,ifs_env_login,ifs_env_check,ifs_env_get,ifs_env_sql,ifs_env_export_csv,ifs_env_describe,ifs_env_navigator,ifs_env_events,ifs_env_custom_fields," +
-    "ifs_env_create_event,ifs_env_set_action,ifs_env_create_custom_field,ifs_env_quick_report,ifs_env_lobby", "tools/list: only this server's tools", tl.map((t) => t.name).join());
+    "ifs_env_create_event,ifs_env_set_action,ifs_env_remove_event,ifs_env_create_custom_field,ifs_env_publish_custom_fields,ifs_env_remove_custom_field,ifs_env_quick_report,ifs_env_lobby", "tools/list: only this server's tools", tl.map((t) => t.name).join());
   const ifsWrites = tl.filter((t) => t.annotations.readOnlyHint === false && t.name !== "ifs_env_export_csv");
-  ok(ifsWrites.map((t) => t.name).join() === "ifs_env_create_event,ifs_env_set_action,ifs_env_create_custom_field,ifs_env_quick_report,ifs_env_lobby", "the five writes to IFS are marked as writes");
+  ok(ifsWrites.map((t) => t.name).join() === "ifs_env_create_event,ifs_env_set_action,ifs_env_remove_event,ifs_env_create_custom_field,ifs_env_publish_custom_fields,ifs_env_remove_custom_field,ifs_env_quick_report,ifs_env_lobby", "the eight writes to IFS are marked as writes");
   ok(ifsWrites.every((t) => t.inputSchema.properties.apply), "every write to IFS takes apply");
   const exp = tl.find((t) => t.name === "ifs_env_export_csv");
   ok(exp && exp.annotations.readOnlyHint === false && exp.annotations.destructiveHint === true && exp.inputSchema.required.join() === "sql,csv_file", "the CSV export is marked as writing (a file on this PC, which overwrite can replace)", JSON.stringify(exp && exp.annotations));
-  ok(tl.filter((t) => t.annotations.destructiveHint === true).map((t) => t.name).join() === "ifs_env_export_csv,ifs_env_lobby", "only the export and the lobby tool (which can remove) are destructive");
+  ok(tl.filter((t) => t.annotations.destructiveHint === true).map((t) => t.name).join() === "ifs_env_export_csv,ifs_env_remove_event,ifs_env_remove_custom_field,ifs_env_quick_report,ifs_env_lobby", "only the export and the tools that can delete are destructive");
   ok(tl.find((t) => t.name === "ifs_env_navigator").annotations.readOnlyHint === true, "the navigator search is read-only");
   // the packages: Claude Desktop's manifest and the Claude Code plugin say what the server is
   const pkg = JSON.parse(fs.readFileSync(path.join(HOME, "package.json"), "utf8"));

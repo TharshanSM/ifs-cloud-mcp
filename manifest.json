@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "ifs-cloud-mcp",
   "display_name": "ifs-cloud-mcp (IFS Cloud consultant tools)",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Custom events, custom fields, Quick Reports, lobby pages, screen search and read-only queries in IFS Cloud, as you, never in production.",
   "long_description": "An MCP server for IFS Cloud technical consultants. Claude works in your IFS Cloud environments as you - with your own sign-in and permissions - and never in production.\n\n- **Answer functional questions**: look up any LU, view or table in IFS's own data dictionary, find a screen and its menu path, run read-only SQL, export rows to CSV.\n- **Build configuration**: custom events with Execute Online SQL actions, custom fields, Quick Reports and lobby pages.\n- **Every change is a dry run first**: you see each call it would make; nothing is written until you say so. Mark an environment read-only and nothing is written there at all.\n\nSetup: one IAM client per environment (see the README), then enter your environments' host names in the settings below.\n\nNot affiliated with or endorsed by IFS.",
   "author": {
@@ -59,8 +59,11 @@
     { "name": "ifs_env_custom_fields", "description": "An entity's custom fields and their settings." },
     { "name": "ifs_env_create_event", "description": "Create a custom event with an Execute Online SQL action (dry run first)." },
     { "name": "ifs_env_set_action", "description": "Change an event action's SQL, description or enabled state (dry run first)." },
+    { "name": "ifs_env_remove_event", "description": "Delete a custom event with its actions, or one action; one in a configuration package only when asked (dry run first)." },
     { "name": "ifs_env_create_custom_field", "description": "Create a persistent custom field and approve or publish it (dry run first)." },
-    { "name": "ifs_env_quick_report", "description": "List, show or create SQL Quick Reports (dry run first)." },
+    { "name": "ifs_env_publish_custom_fields", "description": "Publish an entity's approved custom fields (dry run first)." },
+    { "name": "ifs_env_remove_custom_field", "description": "Delete a custom field: disapprove, publish without it, delete; its data only when asked (dry run first)." },
+    { "name": "ifs_env_quick_report", "description": "List, show, create, change or delete SQL Quick Reports (dry run first)." },
     { "name": "ifs_env_lobby", "description": "List, show, create or remove lobby pages with Counter and Bar Chart elements (dry run first)." }
   ],
   "privacy_policies": [

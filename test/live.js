@@ -18,6 +18,7 @@ const tools = require(path.join(HOME, "lib/tools"));
 // tool that sent it, for the coverage check at the end (tests run one at a time).
 const TOOL_OF = { sql: "ifs_env_sql", exportCsv: "ifs_env_export_csv", describe: "ifs_env_describe", navigator: "ifs_env_navigator", events: "ifs_env_events",
   customFields: "ifs_env_custom_fields", createEvent: "ifs_env_create_event", setAction: "ifs_env_set_action", createCustomField: "ifs_env_create_custom_field",
+  removeEvent: "ifs_env_remove_event", removeCustomField: "ifs_env_remove_custom_field", publishCustomFields: "ifs_env_publish_custom_fields",
   quickReport: "ifs_env_quick_report", lobby: "ifs_env_lobby" };
 let calling = null;
 const L = Object.assign({}, tools);
@@ -33,7 +34,7 @@ function stubIfs() {
     events: [{ EventLuName: "CustomerOrder", EventId: "C_ORDER_CHECK", EventDescription: "Checks an order", EventEnable: true, EventTableName: "CUSTOMER_ORDER_TAB", NewRow: false, ModifyRow: true, RemoveRow: false }],
     actions: [{ EventLuName: "CustomerOrder", EventId: "C_ORDER_CHECK", ActionNumber: "1", FndEventActionType: "ExecuteOnlineSQL", ActionEnable: true, Description: "Check", SqlStatement: "BEGIN\n  NULL;\nEND;", Condition: "" }],
     columns: { CUSTOMER_ORDER_TAB: [{ ColumnName: "ORDER_NO", OldValue: false, NewValue: true, DataType: "STRING" }, { ColumnName: "ROWSTATE", OldValue: false, NewValue: false, DataType: "STRING" }] },
-    attrs: [], reports: {}, staged: {}, qrStage: 0, nextQr: 77, published: [],
+    attrs: [], reports: {}, staged: {}, qrStage: 0, nextQr: 77, published: [], pkg: {}, cfg: {},
     lb: lobbySeed(), lbn: 0,
     nav: navSeed(),
   };
@@ -115,6 +116,25 @@ function stubIfs() {
       if (!a) return json(res, 404, { error: { code: "DATABASE_ERROR", message: "No such action." } });
       if (m === "GET") return json(res, 200, a);
       if (m === "PATCH") { Object.assign(a, body); return json(res, 200, a); }
+      if (m === "DELETE") {
+        const k = x[1] + "." + x[2] + "." + x[3];
+        if (st.pkg[k]) return json(res, 500, { error: { code: "DATABASE_ERROR", message: "Database error occurred. Contact administrator.", details: [{ message: "ORA-20110: FndEventAction.ITEM_CONNECTED_TO_PKG: The Event Action cannot be deleted, unless removed from the package \"" + st.pkg[k] + "\"." }] } });
+        st.actions = st.actions.filter((y) => y !== a);
+        return json(res, 204);
+      }
+    }
+    if ((x = /^CustomEventHandling\.svc\/FndEvents\(EventLuName='([^']*)',EventId='([^']*)'\)$/.exec(p)) && m === "DELETE") {
+      const e = evOf(x[1], x[2]);
+      if (!e) return json(res, 404, { error: { code: "DATABASE_ERROR", message: "The Event does not exist." } });
+      if (st.pkg[x[1] + "." + x[2]]) return json(res, 500, { error: { code: "DATABASE_ERROR", message: "Database error occurred. Contact administrator.", details: [{ message: "ORA-20110: FndEvent.ITEM_CONNECTED_TO_PKG: The Event cannot be deleted, unless removed from the package \"" + st.pkg[x[1] + "." + x[2]] + "\"." }] } });
+      if (st.actions.some((a) => a.EventLuName === x[1] && a.EventId === x[2])) return json(res, 400, { error: { code: "DATABASE_ERROR", message: "The event has actions." } });
+      st.events = st.events.filter((y) => y !== e);
+      return json(res, 204);
+    }
+    if (m === "POST" && p === "CustomEventHandling.svc/RemovePackage") { delete st.pkg[body.EventLuName + "." + body.EventId]; return json(res, 204); }
+    if (m === "POST" && p === "EventActionHandling.svc/RemovePackage") {
+      if (typeof body.ActionNumber !== "string") return json(res, 400, { error: { code: "X", message: "ActionNumber as IFS's page sends it" } });
+      delete st.pkg[body.EventLuName + "." + body.EventId + "." + body.ActionNumber]; return json(res, 204);
     }
     if (m === "POST" && p === "NewCustomEventAssistantHandling.svc/FndEvents") { st.stagedEvent = body; return json(res, 201, Object.assign({ Objkey: "EVK1" }, body)); }
     if (m === "POST" && p === "NewCustomEventAssistantHandling.svc/SaveNewCustomEvent") { if (body.Objkey !== "EVK1") return json(res, 400, {}); st.events.push(st.stagedEvent); return json(res, 204); }
@@ -128,7 +148,7 @@ function stubIfs() {
     }
 
     // custom fields
-    if (m === "GET" && p.startsWith("EntityConfigHandling.svc/CustomLusSet?")) return json(res, 200, { value: st.attrs.length ? [{ Lu: "CustomerOrder", LuType: "CUSTOM_FIELD", PublishedDb: "FALSE" }] : [] });
+    if (m === "GET" && p.startsWith("EntityConfigHandling.svc/CustomLusSet?")) return json(res, 200, { value: st.attrs.length ? [Object.assign({ Lu: "CustomerOrder", LuType: "CUSTOM_FIELD", PublishedDb: "FALSE" }, st.cfg)] : [] });
     if (m === "GET" && p.startsWith("EntityConfigHandling.svc/CustomFieldAttributesSet?")) {
       const an = /AttributeName eq '([^']*)'/.exec(p);
       return json(res, 200, { value: st.attrs.filter((a) => !an || a.AttributeName === an[1]) });
@@ -138,7 +158,24 @@ function stubIfs() {
       st.attrs.push({ Lu: st.stagedAttr.Lu, AttributeName: st.stagedAttr.AttributeName, Prompt: st.stagedAttr.Prompt, DataType: st.stagedAttr.DataType, DataLength: st.stagedAttr.DataLength });
       return json(res, 204);
     }
-    if (m === "POST" && /^EntityConfigHandling\.svc\/(ApproveAttribute|Approve|Publish)$/.test(p)) return json(res, 204);
+    if (m === "POST" && (x = /^EntityConfigHandling\.svc\/(ApproveAttribute|DisapproveAttribute|Approve|Publish|RemovePackage|CleanUpData)$/.exec(p))) {
+      const at = st.attrs.find((a) => a.Lu === body.Lu && a.AttributeName === body.AttributeName);
+      if (x[1] === "ApproveAttribute" && at) at.Used = true;
+      if (x[1] === "DisapproveAttribute" && at) at.Used = false;
+      if (x[1] === "RemovePackage" && at) at.ApplicationPackage = null;
+      if (x[1] === "Approve") st.cfg.UsedDb = true;
+      if (x[1] === "Publish") { for (const a of st.attrs) if (a.Lu === body.Lu) a.Published = !!a.Used; st.cfg.SynchronizedDb = true; }
+      if (x[1] === "CleanUpData") st.cleanedUp = body;
+      return json(res, 204);
+    }
+    if (m === "DELETE" && (x = /^EntityConfigHandling\.svc\/CustomLusSet\(Lu='(\w+)',LuType=IfsApp\.EntityConfigHandling\.CustomObjectsType'CUSTOM_FIELD'\)\/CustomFieldAttributesArray\(Lu='(\w+)',LuType=IfsApp\.EntityConfigHandling\.CustomObjectsType'CUSTOM_FIELD',AttributeName='(\w+)'\)$/.exec(p))) {
+      const at = st.attrs.find((a) => a.Lu === x[2] && a.AttributeName === x[3]);
+      if (!at) return json(res, 404, { error: { code: "DATABASE_ERROR", message: "No such attribute." } });
+      if (at.ApplicationPackage) return json(res, 500, { error: { code: "DATABASE_ERROR", message: "ORA-20110: CustomFieldAttributes.ITEM_CONNECTED_TO_PKG: unless removed from the package \"" + at.ApplicationPackage + "\"." } });
+      if (at.Used) return json(res, 400, { error: { code: "DATABASE_ERROR", message: "An approved attribute cannot be removed." } });
+      st.attrs = st.attrs.filter((a) => a !== at);
+      return json(res, 204);
+    }
 
     // a projection's own description, as IFS answers it (OData CSDL JSON); st.metaEdit(projection, doc)
     // makes it another release's, st.metaStatus[projection] answers 403 or 404 instead
@@ -170,6 +207,11 @@ function stubIfs() {
       const r = st.reports[x[1]];
       if (!r) return json(res, 404, { error: { code: "DATABASE_ERROR", message: "The Quick Report does not exist." } });
       if (m === "GET") return json(res, 200, r);
+      if (m === "DELETE") {
+        if (r.inPackage) return json(res, 500, { error: { code: "DATABASE_ERROR", message: "ORA-20110: QuickReport.ITEM_CONNECTED_TO_PKG: The Quick Report cannot be deleted, unless removed from the package \"" + r.inPackage + "\"." } });
+        delete st.reports[x[1]];
+        return json(res, 200, {});
+      }
       if (m === "PATCH") {
         if (/BROKEN/.test(body.SqlExpression || "")) return json(res, 400, { error: { code: "DATABASE_ERROR", message: "ORA-00942: table or view does not exist" } });
         if (st.badSql && st.badSql.test(body.SqlExpression || "")) return json(res, 500, { error: { code: "DATABASE_ERROR", message: "Database error occurred. Contact administrator.", details: [{ message: "ORA-20105: QuickReport.SQL_EXPRESSION: Sql Expression is wrong [" + body.SqlExpression + "]." }] } });
@@ -187,11 +229,17 @@ function stubIfs() {
       if (!b) return json(res, 400, { error: { code: "DATABASE_ERROR", message: "No staged report." } });
       if (/BROKEN/.test(b.SqlExpression || "")) return json(res, 400, { error: { code: "DATABASE_ERROR", message: "ORA-00942: table or view does not exist" } });
       const id = st.nextQr++;
+      if (st.lagNext) { (st.lag = st.lag || {})[id] = st.lagNext; st.lagNext = 0; }
       st.reports[id] = { QuickReportId: id, Description: b.Description, QrType: b.QrType, SqlExpression: b.SqlExpression, Comments: b.Comments || null, CategoryId: b.CategoryId != null ? b.CategoryId : null, ProjectionName: "QuickReports" };
       return json(res, 200, { value: id });
     }
     if (m === "POST" && /QuickReportVirtual_CleanupVirtualEntity$/.test(p)) return st.failCleanup ? json(res, 500, { error: { code: "X", message: "cleanup refused" } }) : json(res, 204);
     if (m === "POST" && p === "QuickReportHandling.svc/PublishAction") { st.published.push(body.QuickReportId); return json(res, 204); }
+    // a report IFS has saved but not registered yet: its projection is not there for st.lag[id] reads
+    if (m === "GET" && (x = /^QuickReports\.svc\/QuickReport_(\d+)\(/.exec(p)) && st.lag && st.lag[x[1]] > 0) {
+      st.lag[x[1]]--;
+      return json(res, 400, { error: { code: "REQUEST_ERROR", message: "Malformed Request. | Cannot find EntitySet, Singleton, ActionImport or FunctionImport with name 'QuickReport_" + x[1] + "'." } });
+    }
     if (m === "GET" && (x = /^QuickReports\.svc\/QuickReport_(\d+)\(/.exec(p)) && st.reports[x[1]]) {
       st.qrReads = (st.qrReads || 0) + 1;
       // IFS's cache of the report's projection lagging the PATCH: the previous answer, st.stale.reads times
@@ -211,6 +259,13 @@ function stubIfs() {
         return json(res, 200, { "@odata.nextLink": st.origin + "/main/ifsapplications/projection/v1/QuickReports.svc/QuickReport_" + x[1] + "()?$skiptoken=2", value: [{ C1_N: 1 }, { C1_N: 2 }] });
       }
       if (/dictionary_sys_/i.test(st.sql || "")) return json(res, 200, { value: require("./describe").dictionary(st.sql) });
+      if ((x = /FROM fnd_event e, app_config_package_item i, app_config_package p WHERE .* AND e\.event_lu_name = '(\w+)' AND e\.event_id = '(\w+)' UNION ALL/.exec(st.sql || ""))) {
+        if (st.pkgFail) return json(res, 400, { error: { code: "DATABASE_ERROR", message: "ORA-00942: table or view does not exist" } });
+        const [, lu, id] = x, rows = [];
+        if (st.pkg[lu + "." + id]) rows.push({ C1_KIND: "EVENT", C2_ACTION_NUMBER: null, C3_PACKAGE_NAME: st.pkg[lu + "." + id] });
+        for (const a of st.actions) if (a.EventLuName === lu && a.EventId === id && st.pkg[lu + "." + id + "." + a.ActionNumber]) rows.push({ C1_KIND: "ACTION", C2_ACTION_NUMBER: a.ActionNumber, C3_PACKAGE_NAME: st.pkg[lu + "." + id + "." + a.ActionNumber] });
+        return json(res, 200, { value: rows });
+      }
       // the lobby tool's two kinds of query: which pages name an element, and a data source's test run
       if ((x = /FROM composite_page WHERE dbms_lob\.instr\(value, '([^']+)'\) > 0/.exec(st.sql || ""))) return json(res, 200, { value: Object.values(st.lb.pages).filter((pg) => JSON.stringify(pg).indexOf(x[1]) >= 0).map((pg) => ({ C1_ID: pg.PageId })) });
       if (/ AS c1\b/.test(st.sql || "")) { const n = (st.sql.match(/ AS c\d+/g) || []).length; const row = {}; for (let i = 1; i <= n; i++) row["C" + i + "_C" + i] = i === 1 && n > 1 ? "Released" : 10 * i; return json(res, 200, { value: [row] }); }
@@ -249,7 +304,7 @@ function lobbyStub(st, m, p, body, res, json) {
       return out;
     });
     const dsIds = [...new Set(ids.map((id) => L.els[id] && L.els[id].DataSourceId).filter(Boolean))];
-    return { page: Object.assign(without(pg, ["groups"]), { Layout: { Groups: { Group: groups } }, DataSources: dsIds.length ? { SqlDataSource: dsIds.map((d) => L.ds[d]) } : {} }) };
+    return { page: Object.assign(without(pg, ["groups"]), { Layout: { Groups: { Group: groups } }, DataSources: dsIds.length ? { SQLDataSource: dsIds.map((d) => L.ds[d]) } : {} }) };
   };
   if (m === "GET" && p === "denied") return json(res, 403, { error: { code: "SE_UNAUTHORIZED", message: "Insufficient privileges." } });
   if (m === "GET" && p === "overview/Web") return json(res, 200, Object.values(L.pages).map((pg) => ({ PageId: pg.PageId, PageTitle: pg.PageTitle, Author: pg.Author })));
@@ -280,6 +335,8 @@ function lobbyStub(st, m, p, body, res, json) {
     if (!body || body.PageId !== x[1] || !body.AurenaLobby) return json(res, 400, { error: { message: "bad page" } });
     const groups = [];
     for (const g of [].concat((body.Layout.Groups || {}).Group || [])) {
+      // as IFS: every group, a heading's too, has Elements, or the save fails
+      if (!g.Elements) return json(res, 500, { errorCode: "OTHER_ERROR", code: "OTHER_ERROR", stackTrace: { stackTrace: [{ methodName: "removeProjectionAndGraphDatasources", fileName: "CompositePage.java", lineNumber: 411 }] } });
       if (g.IsSeparator) { groups.push(g); continue; }
       const refs = [];
       for (const [type, arr] of Object.entries(g.Elements || {})) for (const e of arr) {
@@ -383,7 +440,7 @@ module.exports = async function liveTests(ok, has, lacks) {
 
   // ---- the stub environment
   const { st, server } = await stubIfs();
-  const hub = new Hub({ environments: { CFG: { host: "acme-cfg.ifs.cloud", port: 0 } } }, { originFor: () => st.origin, openBrowser: browser(st), saveGapMs: 0 });
+  const hub = new Hub({ environments: { CFG: { host: "acme-cfg.ifs.cloud", port: 0 } } }, { originFor: () => st.origin, openBrowser: browser(st), saveGapMs: 0, qrRunWaitMs: 0 });
   try {
     const writes = () => st.log.filter((e) => e.method !== "GET" && e.method !== "TOKEN").length;
 
@@ -523,6 +580,95 @@ module.exports = async function liveTests(ok, has, lacks) {
     has(await L.createCustomField(hub, cf), "already has custom attribute DELIVERY_NOTE. Nothing changed.", "an existing attribute is refused");
     has(await L.createCustomField(hub, { lu: "CustomerOrder", attribute: "X", prompt: "X", data_type: "NUMBER", format: "UPPERCASE" }), "format for NUMBER is one of", "a format is checked against the type");
 
+    // ---- removing an event: its actions first, then the event; a package holds nothing that is deleted
+    const rmCalls = () => st.log.filter((l) => l.method === "DELETE" || /RemovePackage|DisapproveAttribute|CleanUpData|\/Publish$|\/Approve$/.test(l.path)).length;
+    st.events.push({ EventLuName: "CustomerOrder", EventId: "C_RM_TEST", EventDescription: "To remove", EventEnable: true, EventTableName: "CUSTOMER_ORDER_TAB", NewRow: true, ModifyRow: false, RemoveRow: false });
+    st.actions.push({ EventLuName: "CustomerOrder", EventId: "C_RM_TEST", ActionNumber: "1", FndEventActionType: "ExecuteOnlineSQL", ActionEnable: true, Description: "First", SqlStatement: "BEGIN NULL; END;" },
+      { EventLuName: "CustomerOrder", EventId: "C_RM_TEST", ActionNumber: "2", FndEventActionType: "ExecuteOnlineSQL", ActionEnable: false, Description: "Second", SqlStatement: "BEGIN NULL; END;" });
+    st.pkg["CustomerOrder.C_RM_TEST"] = "ACME-CFG-01"; st.pkg["CustomerOrder.C_RM_TEST.2"] = "ACME-CFG-01";
+    before = rmCalls();
+    r = await L.removeEvent(hub, { lu: "CustomerOrder", event_id: "c_rm_test" });
+    has(r, "Nothing removed: action 2 is in package ACME-CFG-01; the event is in package ACME-CFG-01. IFS deletes nothing a configuration package holds. To take it out of the package first, pass from_package: true", "a packaged event is refused, naming the package");
+    ok(rmCalls() === before, "and nothing is sent");
+    r = await L.removeEvent(hub, { lu: "CustomerOrder", event_id: "C_RM_TEST", from_package: true });
+    has(r, "Dry run", "remove event dry run");
+    has(r, "Event CustomerOrder.C_RM_TEST - enabled, fires on new of CUSTOMER_ORDER_TAB; it goes with its 2 action(s).", "says what goes");
+    has(r, "1. delete action 1 (ExecuteOnlineSQL - First)\n   DELETE EventActionHandling.svc/FndEventActions(EventLuName='CustomerOrder',EventId='C_RM_TEST',ActionNumber='1')", "an action without a package is deleted at once");
+    has(r, "2. take action 2 out of package ACME-CFG-01\n   POST EventActionHandling.svc/RemovePackage  {\"EventLuName\":\"CustomerOrder\",\"EventId\":\"C_RM_TEST\",\"ActionNumber\":\"2\"}", "a packaged action leaves its package first, its number as IFS's page sends it");
+    has(r, "4. take the event out of package ACME-CFG-01", "then the event leaves its package");
+    has(r, "5. delete the event\n   DELETE CustomEventHandling.svc/FndEvents(EventLuName='CustomerOrder',EventId='C_RM_TEST')", "and is deleted last");
+    ok(rmCalls() === before, "a dry run deletes nothing");
+    // one action only
+    r = await L.removeEvent(hub, { lu: "CustomerOrder", event_id: "C_RM_TEST", action_number: "1", apply: true });
+    has(r, "Removed action 1 of CustomerOrder.C_RM_TEST on CFG:", "one action removed");
+    lacks(r, "delete the event", "the event is left alone"); lacks(r, "out of package", "and so is its package");
+    ok(st.actions.filter((a) => a.EventId === "C_RM_TEST").map((a) => a.ActionNumber).join() === "2" && st.events.some((e) => e.EventId === "C_RM_TEST"), "only that action went");
+    has(await L.removeEvent(hub, { lu: "CustomerOrder", event_id: "C_RM_TEST", action_number: "7" }), "has no action 7 - nothing to remove", "an unknown action");
+    // the package lookup failing: IFS's own refusal stops the run and names the package
+    st.pkgFail = true;
+    r = await L.removeEvent(hub, { lu: "CustomerOrder", event_id: "C_RM_TEST", apply: true });
+    st.pkgFail = false;
+    has(r, "Which packages hold them could not be read", "a failed lookup is said");
+    has(r, "delete action 2 (ExecuteOnlineSQL - Second) - FAILED (500", "IFS refuses the packaged action");
+    has(r, "ITEM_CONNECTED_TO_PKG: The Event Action cannot be deleted, unless removed from the package \"ACME-CFG-01\"", "with IFS's own message");
+    has(r, "Stopped at the first failure", "and the run stops");
+    ok(st.events.some((e) => e.EventId === "C_RM_TEST"), "the event is still there");
+    // all of it
+    before = st.log.length;
+    r = await L.removeEvent(hub, { lu: "CustomerOrder", event_id: "C_RM_TEST", from_package: true, apply: true });
+    has(r, "Removed event CustomerOrder.C_RM_TEST on CFG:", "event removed");
+    const eseq = st.log.slice(before).filter((l) => l.method === "DELETE" || /RemovePackage$/.test(l.path)).map((l) => l.method + " " + l.path.split("(")[0]);
+    ok(eseq.join(" | ") === "POST EventActionHandling.svc/RemovePackage | DELETE EventActionHandling.svc/FndEventActions | POST CustomEventHandling.svc/RemovePackage | DELETE CustomEventHandling.svc/FndEvents", "the removal sequence", eseq.join(" | "));
+    ok(!st.events.some((e) => e.EventId === "C_RM_TEST") && !st.actions.some((a) => a.EventId === "C_RM_TEST"), "the event and its actions are gone");
+    has(await L.removeEvent(hub, { lu: "CustomerOrder", event_id: "C_RM_TEST" }), "No event CustomerOrder.C_RM_TEST - nothing to remove", "removing it again");
+    has(await L.removeEvent(hub, { lu: "CustomerOrder", event_id: "BAD ID" }), "Give lu and event_id", "an event id is checked");
+
+    // ---- publishing custom fields
+    st.attrs.push({ Lu: "CustomerOrder", LuType: "CUSTOM_FIELD", AttributeName: "PICK_NOTE", Prompt: "Pick note", Used: true, Published: false });
+    st.cfg = { UsedDb: false, SynchronizedDb: false };
+    before = rmCalls();
+    r = await L.publishCustomFields(hub, { lu: "CustomerOrder" });
+    has(r, "Dry run", "publish dry run");
+    has(r, "CustomerOrder: approved, not published yet: PICK_NOTE; the configuration differs from the database.", "what publishing would bring");
+    has(r, "with every change approved on it - not only yours", "warns that it publishes everyone's changes");
+    has(r, "1. approve CustomerOrder's configuration", "approves the configuration first when it is not");
+    has(r, "2. publish CustomerOrder's custom fields\n   POST EntityConfigHandling.svc/Publish  {\"Lu\":\"CustomerOrder\",\"LuType\":\"CUSTOM_FIELD\"}", "then publishes");
+    ok(rmCalls() === before, "a dry run sends nothing");
+    r = await L.publishCustomFields(hub, { lu: "CustomerOrder", apply: true });
+    has(r, "Published CustomerOrder's custom fields on CFG:", "published");
+    ok(st.attrs.find((a) => a.AttributeName === "PICK_NOTE").Published === true, "the field is published");
+    has(await L.publishCustomFields(hub, { lu: "CustomerOrder" }), "published as approved - nothing to publish", "nothing left to publish");
+
+    // ---- removing a custom field: disapprove, publish without it, out of its package, delete; its data only when asked
+    st.attrs.find((a) => a.AttributeName === "PICK_NOTE").ApplicationPackage = "ACME-CFG-01";
+    before = rmCalls();
+    r = await L.removeCustomField(hub, { lu: "CustomerOrder", attribute: "pick_note" });
+    has(r, "Nothing removed: CustomerOrder.PICK_NOTE is in package ACME-CFG-01.", "a packaged field is refused");
+    r = await L.removeCustomField(hub, { lu: "CustomerOrder", attribute: "pick_note", from_package: true });
+    has(r, "CustomerOrder.PICK_NOTE \"Pick note\" (column CF$_PICK_NOTE) - approved, published, in package ACME-CFG-01.", "says where it stands");
+    has(r, "also publishes any other change approved on CustomerOrder", "warns about publishing");
+    has(r, "1. disapprove the attribute\n   POST EntityConfigHandling.svc/DisapproveAttribute  {\"Lu\":\"CustomerOrder\",\"LuType\":\"CUSTOM_FIELD\",\"AttributeName\":\"PICK_NOTE\"}", "disapproves first");
+    has(r, "2. publish CustomerOrder's custom fields without it", "publishes without it");
+    has(r, "3. take it out of package ACME-CFG-01", "leaves its package");
+    has(r, "4. delete the attribute\n   DELETE EntityConfigHandling.svc/CustomLusSet(Lu='CustomerOrder',LuType=IfsApp.EntityConfigHandling.CustomObjectsType'CUSTOM_FIELD')/CustomFieldAttributesArray(Lu='CustomerOrder',LuType=IfsApp.EntityConfigHandling.CustomObjectsType'CUSTOM_FIELD',AttributeName='PICK_NOTE')", "deletes it under its configuration");
+    has(r, "Column CF$_PICK_NOTE and its data stay", "the data stays unless asked");
+    lacks(r, "CleanUpData", "no clean-up without drop_data");
+    ok(rmCalls() === before, "a dry run sends nothing");
+    r = await L.removeCustomField(hub, { lu: "CustomerOrder", attribute: "PICK_NOTE", from_package: true, drop_data: true, apply: true });
+    has(r, "Removed CustomerOrder.PICK_NOTE on CFG:", "field removed");
+    has(r, "5. drop the columns no attribute of CustomerOrder uses (CF$_PICK_NOTE with its data, and any an earlier removal left) - done", "its data dropped when asked");
+    ok(!st.attrs.some((a) => a.AttributeName === "PICK_NOTE") && st.cleanedUp && st.cleanedUp.CanCleanupAll === false, "gone, and Clean Up Data ran for unused columns only", JSON.stringify(st.cleanedUp));
+    // approved, never published: no publish, nothing to drop
+    st.attrs.push({ Lu: "CustomerOrder", LuType: "CUSTOM_FIELD", AttributeName: "DRAFT_NOTE", Prompt: "Draft", Used: true, Published: false });
+    r = await L.removeCustomField(hub, { lu: "CustomerOrder", attribute: "DRAFT_NOTE", drop_data: true });
+    has(r, "approved, not published, in no package", "a field never published");
+    lacks(r, "publish CustomerOrder", "is not published to remove it");
+    has(r, "drop_data: nothing to drop - it was never published", "and has no column to drop");
+    r = await L.removeCustomField(hub, { lu: "CustomerOrder", attribute: "DRAFT_NOTE", apply: true });
+    has(r, "Removed CustomerOrder.DRAFT_NOTE on CFG:", "removed");
+    has(await L.removeCustomField(hub, { lu: "CustomerOrder", attribute: "DRAFT_NOTE" }), "No custom field DRAFT_NOTE on CustomerOrder - nothing to remove", "removing it again");
+    st.cfg = {};
+
     // ---- SQL
     r = await L.sql(hub, { sql: "-- orders\nSELECT order_no, state FROM customer_order;" });
     has(r, "2 rows", "SQL rows");
@@ -620,6 +766,37 @@ module.exports = async function liveTests(ok, has, lacks) {
     has(r, "clean up the staging row - not done (harmless)", "a failed cleanup is noted");
     has(r, "Created Quick Report 79 \"Cleanup check\"", "and the report is still made");
 
+    // ---- removing a Quick Report
+    has(await L.quickReport(hub, { remove: true }), "remove needs quick_report_id", "removal names the report");
+    has(await L.quickReport(hub, { quick_report_id: "79", remove: true, title: "x" }), "give it with quick_report_id alone", "removal changes nothing else");
+    has(await L.quickReport(hub, { quick_report_id: "77", remove: true }), "is a scratch report", "the scratch report is never removed");
+    r = await L.quickReport(hub, { quick_report_id: "79", remove: true });
+    has(r, "Dry run", "remove dry run");
+    has(r, "Quick Report 79 \"Cleanup check\": SELECT 1 FROM dual - users no longer find it in Quick Reports.", "says what goes");
+    has(r, "1. delete the report\n   DELETE QuickReportHandling.svc/QuickReportSet(QuickReportId=79)", "the call IFS's page sends");
+    ok(st.reports[79], "a dry run deletes nothing");
+    st.reports[79].inPackage = "ACME-CFG-01";
+    r = await L.quickReport(hub, { quick_report_id: "79", remove: true, apply: true });
+    has(r, "delete the report - FAILED (500", "a packaged report is refused by IFS");
+    has(r, "unless removed from the package \"ACME-CFG-01\"", "which names the package");
+    delete st.reports[79].inPackage;
+    r = await L.quickReport(hub, { quick_report_id: "79", remove: true, apply: true });
+    has(r, "Removed Quick Report 79 on CFG:", "report removed"); has(r, "1. delete the report - done (200", "with the DELETE done");
+
+    // ---- a new report's first run, before IFS has registered it
+    st.lagNext = 2;
+    r = await L.quickReport(hub, { title: "Lag check", sql: "SELECT order_no FROM customer_order", apply: true });
+    has(r, "Created Quick Report 80 \"Lag check\"", "created");
+    has(r, "test run: it answers", "the run is read again until IFS has the report");
+    ok(st.log.filter((l) => /^QuickReports\.svc\/QuickReport_80\(/.test(l.path)).length === 3, "two early answers, then the rows");
+    st.lagNext = 99;
+    r = await L.quickReport(hub, { title: "Lag check two", sql: "SELECT order_no FROM customer_order", apply: true });
+    has(r, "test run: IFS had not registered the new report yet", "it stops after a few tries");
+    lacks(r, "test run failed", "and does not call that a failure");
+    ok(st.log.filter((l) => /^QuickReports\.svc\/QuickReport_81\(/.test(l.path)).length === 5, "five reads at most");
+    st.lag = {};
+    ok(!st.reports[79], "and is gone");
+
     // ---- lobbies
     const lw = () => st.log.filter((l) => l.path.startsWith("lobby:") && l.method !== "GET");
     r = await L.lobby(hub, {});
@@ -629,7 +806,7 @@ module.exports = async function liveTests(ok, has, lacks) {
     has(r, "Lobby page \"Sales overview\" " + LB.pg1, "show a page");
     has(r, "open: " + st.origin + "/main/ifsapplications/web/lobby/" + LB.pg1, "with its link");
     has(r, "Counter \"OPEN ORDERS\" " + LB.el1 + " · data source " + LB.ds1, "and its elements");
-    has(r, "data source \"Open orders count\" " + LB.ds1 + " (SqlDataSource, customer_order)", "and their data sources");
+    has(r, "data source \"Open orders count\" " + LB.ds1 + " (SQLDataSource, customer_order)", "and their data sources");
     r = await L.lobby(hub, { element_id: LB.el1 });
     has(r, "Lobby element Counter \"OPEN ORDERS\"", "show an element");
     has(r, "\n  data source \"Open orders count\"", "with its data source");
@@ -694,7 +871,7 @@ module.exports = async function liveTests(ok, has, lacks) {
       ok(e2.keyType === "BarChart" && e2.XYDataSeries.XColumn.Name === "objstate" && e2.XYDataSeries.YColumn.Name === "COUNT(*)" && e2.XYDataSeries.YColumn.DisplayName === "Orders" && e2.ColumnSpan === 2 && e2.Column === 2 && e2.Orientation === "HORIZONTAL",
         "the bar chart body", JSON.stringify(e2));
       const gs = pg.Layout.Groups.Group;
-      ok(pg.AurenaLobby === true && pg.PageTitle === "Order desk" && lws[4].path === "lobby:save/" + pg.PageId && gs.length === 2 && gs[0].IsSeparator === true && gs[0].SeparatorTitle === "ORDERS" &&
+      ok(pg.AurenaLobby === true && pg.PageTitle === "Order desk" && lws[4].path === "lobby:save/" + pg.PageId && gs.length === 2 && gs[0].IsSeparator === true && gs[0].SeparatorTitle === "ORDERS" && JSON.stringify(gs[0].Elements) === "{}" &&
         gs[1].Elements.Counter.map((x) => x.ID + "@" + x.Column).join() === e1.ID + "@0," + LB.el1 + "@1" && gs[1].Elements.BarChart[0].ID === e2.ID, "the page: a separator, then one row of three", JSON.stringify(pg.Layout));
       ok(!/keyType|Objid|ElementType/.test(JSON.stringify(pg)), "elements on the page carry no save-only or row keys");
       ok(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(pg.PageId) && d1.ID !== d2.ID && e1.ID !== e2.ID && e1.ID !== pg.PageId, "every id is a fresh UUID");
@@ -865,7 +1042,7 @@ module.exports = async function liveTests(ok, has, lacks) {
       seen++;
       const qi = l.path.indexOf("?");
       const query = qi < 0 ? "" : l.path.slice(qi + 1);
-      const m = /^(\w+)\.svc\/(\w+)(\(.*\))?(?:\/(?:IfsApp\.\w+\.)?(\w+))?$/.exec(qi < 0 ? l.path : l.path.slice(0, qi));
+      const m = /^(\w+)\.svc\/(\w+)(\([^)]*\))?(?:\/(?:IfsApp\.\w+\.)?(\w+)(?:\([^)]*\))?)?$/.exec(qi < 0 ? l.path : l.path.slice(0, qi));
       const what = l.tool + ": " + l.method + " " + l.path.split("?")[0].replace(/\(.*\)/, "(…)");
       if (!m) { uncovered.add(what); continue; }
       const [, proj, name, , member] = m;

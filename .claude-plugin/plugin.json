@@ -1,7 +1,7 @@
 {
   "name": "ifs-cloud-mcp",
   "description": "IFS Cloud consultant tools: custom events, custom fields, Quick Reports, lobby pages, screen search and read-only queries, as you, never in production.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "author": {
     "name": "TharshanSM",
     "url": "https://github.com/TharshanSM"

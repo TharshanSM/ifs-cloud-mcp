@@ -179,6 +179,20 @@ const TOOLS = [
     run: (h, a) => live.setAction(h, a),
   },
   {
+    name: "ifs_env_remove_event",
+    description: "Delete a custom event with its actions, or one action, in a live environment (not PROD), as IFS's own pages do: each action first, then the event. An event or action a configuration package (ACP) holds is refused, naming the package, unless from_package: true - it is then taken out of the package first, and the package no longer delivers it. Dry run unless apply is true.",
+    inputSchema: { type: "object", properties: {
+      env,
+      lu: { type: "string", description: "The LU the event belongs to, e.g. CustomerOrder" },
+      event_id: { type: "string" },
+      action_number: { type: "string", description: "Delete only this action (from ifs_env_events); the event stays" },
+      from_package: { type: "boolean", description: "Take what a configuration package holds out of it first" },
+      apply,
+    }, required: ["lu", "event_id"] },
+    annotations: WRITE_REMOVES,
+    run: (h, a) => live.removeEvent(h, a),
+  },
+  {
     name: "ifs_env_create_custom_field",
     description: "Create a persistent custom field (text, number or date) on an entity in a live environment (not PROD), approve it, and publish it if asked - publishing regenerates the entity's custom-field table and view. Dry run unless apply is true. Enumeration, reference and read-only fields are made in IFS.",
     inputSchema: { type: "object", properties: {
@@ -197,8 +211,33 @@ const TOOLS = [
     run: (h, a) => live.createCustomField(h, a),
   },
   {
+    name: "ifs_env_publish_custom_fields",
+    description: "Publish an entity's custom fields in a live environment (not PROD): approves the entity's configuration if needed, then runs IFS's Publish, which regenerates its custom-field table, views and package with every approved change on it - anyone's, not only yours. The dry run lists what is approved and not yet published. Dry run unless apply is true.",
+    inputSchema: { type: "object", properties: {
+      env,
+      lu: { type: "string", description: "LU name, e.g. CustomerOrder" },
+      apply,
+    }, required: ["lu"] },
+    annotations: WRITE,
+    run: (h, a) => live.publishCustomFields(h, a),
+  },
+  {
+    name: "ifs_env_remove_custom_field",
+    description: "Delete a custom field (CUSTOM_FIELD) in a live environment (not PROD), as IFS's Entity Configuration does: disapprove it, publish the entity without it when it was published (which also publishes others' approved changes on that entity), then delete it. One in a configuration package is refused, naming the package, unless from_package: true. Its column and data stay in the table unless drop_data: true (IFS's Clean Up Data, which drops every column no attribute uses). Dry run unless apply is true.",
+    inputSchema: { type: "object", properties: {
+      env,
+      lu: { type: "string", description: "LU name, e.g. CustomerOrder" },
+      attribute: { type: "string", description: "Name without CF$_ (ifs_env_custom_fields lists them)" },
+      from_package: { type: "boolean", description: "Take it out of its configuration package first" },
+      drop_data: { type: "boolean", description: "Drop the unused columns of the entity's custom-field table, its own with its data among them" },
+      apply,
+    }, required: ["lu", "attribute"] },
+    annotations: WRITE_REMOVES,
+    run: (h, a) => live.removeCustomField(h, a),
+  },
+  {
     name: "ifs_env_quick_report",
-    description: "A SQL Quick Report that users run from IFS's Quick Reports, in a live environment (not PROD). With title and sql, creates one; with quick_report_id, shows it, or changes its SQL, title, comments or category (the dry run shows the SQL lines that change); publish: true runs IFS's Publish so every permission set that can read its views gets it. Lists the &NAME parameters users will be asked for, and after applying, runs the report once. Test the SQL with ifs_env_sql first. Dry run unless apply is true.",
+    description: "A SQL Quick Report that users run from IFS's Quick Reports, in a live environment (not PROD). With title and sql, creates one; with quick_report_id, shows it, or changes its SQL, title, comments or category (the dry run shows the SQL lines that change); publish: true runs IFS's Publish so every permission set that can read its views gets it; remove: true with quick_report_id deletes it. Lists the &NAME parameters users will be asked for, and after applying, runs the report once. Test the SQL with ifs_env_sql first. Dry run unless apply is true.",
     inputSchema: { type: "object", properties: {
       env,
       quick_report_id: { type: "string", description: "An existing report's id: show it, or change what else is given" },
@@ -208,9 +247,10 @@ const TOOLS = [
       category: { type: "string", description: "Report category, by name or id (an existing one)" },
       publish: { type: "boolean", description: "Run IFS's Publish after saving" },
       params: { type: "object", description: "Parameter values for the test run after applying", additionalProperties: { type: "string" } },
+      remove: { type: "boolean", description: "With quick_report_id alone: delete the report" },
       apply,
     } },
-    annotations: WRITE,
+    annotations: WRITE_REMOVES,
     run: (h, a) => live.quickReport(h, a),
   },
   {

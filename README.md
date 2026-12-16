@@ -335,6 +335,17 @@ and column names come back into the conversation, not the data.
 3. Open the link it gives you. To start over: *"Remove lobby page … with its
    parts"* (dry run first, as always).
 
+### Remove what you made
+
+- *"On CFG, remove event C_ORDER_RELEASED on CustomerOrder."* The dry run
+  lists each action, then the event, and names any configuration package that
+  holds them. If one does, it stops there until you say *"take it out of the
+  package"*.
+- *"Remove custom field DELIVERY_NOTE from CustomerOrder."* If the field was
+  published, removing it publishes the entity again, with any other approved
+  change on it. Its data stays unless you also say *"and drop its data"*.
+- *"Delete Quick Report 1234."*
+
 ### Tips
 
 - Name the environment every time (*"on CFG"*).
@@ -361,20 +372,24 @@ You talk; the assistant picks these. Listed here for reference.
 | `ifs_env_events` | Custom and application events: one in full (table, triggers, NEW/OLD parameters, every action with its SQL), all events on an LU, or a search |
 | `ifs_env_create_event` | **Write:** a custom event with NEW/OLD parameters and an Execute Online SQL action; or parameters or an action added to an existing event |
 | `ifs_env_set_action` | **Write:** one event action's SQL, enabled flag or description — the dry run shows the lines that change |
+| `ifs_env_remove_event` | **Write:** deletes a custom event with its actions (each action first, then the event), or one action. One that a configuration package holds is refused, naming the package, unless you say to take it out of the package first |
 | `ifs_env_custom_fields` | An entity's custom fields and its configuration's state |
 | `ifs_env_create_custom_field` | **Write:** a persistent text, number or date custom field, approved, and published if asked |
-| `ifs_env_quick_report` | **Write:** a SQL Quick Report — create one, or show or change one (SQL, title, comments, category), optionally publish it; lists the parameters users will be asked for and runs it once after saving |
+| `ifs_env_publish_custom_fields` | **Write:** publishes an entity's approved custom fields, approving its configuration first if needed; the dry run lists what is waiting |
+| `ifs_env_remove_custom_field` | **Write:** deletes a custom field as Entity Configuration does: disapprove, publish without it (if it was published), delete. The column's data is dropped only if you ask; one in a configuration package is refused unless you say to take it out |
+| `ifs_env_quick_report` | **Write:** a SQL Quick Report — create one, show or change one (SQL, title, comments, category), optionally publish it, or delete one; lists the parameters users will be asked for and runs it once after saving |
 | `ifs_env_lobby` | **Write:** lobby pages — list them; show a page, element or data source (with its SQL and what uses it); create a page of Counters and Bar Charts (each on a new SQL data source that is test-run before anything is saved), existing elements and section headings; remove a page, element or data source that nothing else uses |
 
 ## What it does not do (yet)
 
 - **Events:** only Execute Online SQL actions are created (not e-mail, REST,
-  workflow or other action types); action conditions and deleting events or
-  actions are done in IFS.
+  workflow or other action types); action conditions are set in IFS.
 - **Custom fields:** persistent text, number and date fields only. Enumeration,
   reference, read-only (expression) fields and custom LUs are made in IFS, and
-  placing a field on a page is done in Page Designer.
-- **Quick Reports:** SQL Quick Reports only; no deletion.
+  placing a field on a page is done in Page Designer. Unpublishing (it takes
+  every custom field of the entity offline) is done in IFS.
+- **Quick Reports:** SQL Quick Reports only. One that a configuration package
+  holds is taken out of the package in IFS before it can be deleted.
 - **Lobbies:** new pages with Counter and Bar Chart elements (plus any existing
   element by id). Other element types, and editing an existing page, are done
   in Lobby Designer.
@@ -388,13 +403,19 @@ You talk; the assistant picks these. Listed here for reference.
 Every call sequence is the one IFS's own pages make, read from the 25R1
 projections and Lobby Designer, and every tool is tested against a stub of IFS.
 The event, event action, Quick Report, SQL and `ifs_env_describe` sequences
-have been proven on real 25R1 environments. For `ifs_env_create_custom_field`
-and lobby page creation, the reads and dry runs (including each lobby data
-source's test run) are proven on a 25R1 DEV, but the saves themselves have not
-yet been run end to end: try them on a DEV environment first, and report what
-differs. `ifs_env_check`, and the same check before every write, are proven on
+have been proven on real 25R1 environments. `ifs_env_create_custom_field` is
+proven on a 25R1 DEV up to approving the field; publishing it through the tool
+is not yet. Lobby pages are proven on a 25R1 DEV end to end: a page with a
+section heading, a Counter and a Bar Chart on new SQL data sources, saved, read
+back, then removed with its parts. `ifs_env_check`, and the same check before every write, are proven on
 a 25R1 DEV (every tool ready) and tested against a stub that leaves fields,
-actions, projections, grants and views out.
+actions, projections, grants and views out. Deleting events, custom fields and
+Quick Reports, and publishing custom fields, follow calls captured from IFS's
+own pages on a 25R1 DEV. The tool has deleted an event with its action, an
+approved custom field that was never published, and a Quick Report on a 25R1
+DEV, each read back as gone. Taking an item out of its configuration package
+first, removing a published field, and publishing are not yet proven through
+the tool.
 
 ### Releases
 
@@ -461,6 +482,10 @@ Releases reported to work, as they come in:
   replaced on every query.
 - **Lobby removals** never touch IFS's locked objects, or an element or data
   source that another page still uses.
+- **Removals and packages.** An event, action or custom field that a
+  configuration package (ACP) holds is not deleted unless you say to take it
+  out of the package first; the package then no longer delivers it. A custom
+  field's column and data stay in the table unless you ask to drop them.
 
 ## Troubleshooting
 

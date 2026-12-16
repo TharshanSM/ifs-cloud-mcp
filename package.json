@@ -1,6 +1,6 @@
 {
   "name": "ifs-cloud-mcp",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "MCP server for IFS Cloud: custom events, custom fields, Quick Reports, lobby pages and read-only queries, as the signed-in user, never in production.",
   "private": true,
   "main": "server.js",
