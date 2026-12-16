@@ -1,6 +1,6 @@
 {
   "environments": {
     "CFG": { "host": "<customer>-cfg.ifs.cloud" },
-    "UAT": { "host": "<customer>-uat.ifs.cloud" }
+    "UAT": { "host": "<customer>-uat.ifs.cloud", "read_only": true }
   }
 }

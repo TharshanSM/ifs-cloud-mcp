@@ -12,7 +12,7 @@ const { loadConfig } = require("./lib/config");
 const live = require("./lib/tools");
 const { Hub } = require("./lib/client");
 
-const VERSION = "0.1.0";
+const VERSION = require("./package.json").version;
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 let cfg = { environments: {} };
@@ -27,6 +27,7 @@ const apply = { type: "boolean", description: "false or absent: a dry run - noth
 const READ = { readOnlyHint: true, openWorldHint: true };
 const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true };
 const WRITE_REMOVES = Object.assign({}, WRITE, { destructiveHint: true });
+const LOCAL_FILE = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true };   // reads IFS, writes a file on this PC
 const TOOLS = [
   {
     name: "ifs_env_status",
@@ -48,6 +49,13 @@ const TOOLS = [
     inputSchema: { type: "object", properties: { env, again: { type: "boolean", description: "Sign in again even when signed in (another user, or a refreshed grant)" } } },
     annotations: READ,
     run: (h, a) => live.login(h, a),
+  },
+  {
+    name: "ifs_env_check",
+    description: "Check that this server works with an environment's IFS release: its release, and for each tool whether every projection, field, action, view and column it calls is there and granted to the user (read from the environment's own $metadata and views - nothing is written). Run it first on a new environment, after an IFS update, or when a call fails with an unknown field or a missing resource. Writes run the same check by themselves and refuse to start when something is missing. The answer ends with text to report what is missing.",
+    inputSchema: { type: "object", properties: { env, fresh: { type: "boolean", description: "Read everything again (after an IFS update, or a new grant), not what was read earlier in this session" } } },
+    annotations: READ,
+    run: (h, a) => live.check(h, a),
   },
   {
     name: "ifs_env_get",
@@ -72,8 +80,22 @@ const TOOLS = [
     run: (h, a) => live.sql(h, a),
   },
   {
+    name: "ifs_env_export_csv",
+    description: "Run a read-only SELECT or WITH query like ifs_env_sql, but write its rows to a CSV file on this PC instead of into the conversation - for large results, or rows the user wants in Excel. Only the row count, the column names and the file's path come back. UTF-8 with a BOM, comma-separated; a text cell Excel would read as a formula gets a leading '. Run the query with ifs_env_sql and a small max_rows first. Ask the user where to save the file.",
+    inputSchema: { type: "object", properties: {
+      env,
+      sql: { type: "string", description: "One SELECT or WITH statement" },
+      csv_file: { type: "string", description: "Full path of the .csv file to write, e.g. C:\\Users\\you\\Documents\\open_orders.csv; its folder must exist" },
+      overwrite: { type: "boolean", description: "Replace the file if it exists (default: refuse)" },
+      max_rows: { type: "number", description: "Rows to write (default 10000, at most 100000)" },
+      params: { type: "object", description: "Values for &NAME Quick Report parameters", additionalProperties: { type: "string" } },
+    }, required: ["sql", "csv_file"] },
+    annotations: LOCAL_FILE,
+    run: (h, a) => live.exportCsv(h, a),
+  },
+  {
     name: "ifs_env_describe",
-    description: "IFS's own data dictionary in a live environment - use it for every table, view and column name before writing SQL, an event or a Quick Report. With name (an LU such as CustomerOrder, a view such as CUSTOMER_ORDER, or a table such as CUSTOMER_ORDER_TAB): the LU's module, base view, table and package, its other views, and each column of the view with its prompt, IFS flags (K key, P parent key, A attribute; M mandatory, I insertable, U updatable, L list of values), the table column behind it, its reference and enumeration. For a table no LU owns (a _CFT custom-field table), its columns. With search: LUs whose name, prompt or base view contains the text. filter narrows the columns. Read only.",
+    description: "IFS's own data dictionary in a live environment - use it for every table, view and column name before writing SQL, an event or a Quick Report. With name (an LU such as CustomerOrder, a view such as CUSTOMER_ORDER, or a table such as CUSTOMER_ORDER_TAB): the LU's module, base view, table and package, its other views, and each column of the view with its prompt, IFS flags (K key, P parent key, A attribute; M mandatory, I insertable, U updatable, L list of values), the table column behind it, its reference and enumeration. For a table no LU owns (a _CFT custom-field table), its columns. With search: LUs whose name or prompt contains the text. filter narrows the columns. Read only.",
     inputSchema: { type: "object", properties: {
       env,
       name: { type: "string", description: "An LU (CustomerOrder), a view (CUSTOMER_ORDER_JOIN) or a table (CUSTOMER_ORDER_TAB)" },
@@ -82,6 +104,16 @@ const TOOLS = [
     } },
     annotations: READ,
     run: (h, a) => live.describe(h, a),
+  },
+  {
+    name: "ifs_env_navigator",
+    description: "Find a screen in a live environment's navigator by its menu label - its own menus, the customer's entries included: each matching page, tree, assistant or lobby with its full menu path (Sales > Order > Customer Order), its client and page, the projection behind it, whether the user is granted it, the entity it is the home page of, and a link that opens it. Use it for 'where do I find X in IFS', and to learn which projection a screen uses before reading it with ifs_env_get. Read only.",
+    inputSchema: { type: "object", properties: {
+      env,
+      search: { type: "string", description: "Part of the menu label, e.g. customer order or tax ledger" },
+    }, required: ["search"] },
+    annotations: READ,
+    run: (h, a) => live.navigator(h, a),
   },
   {
     name: "ifs_env_events",
@@ -225,7 +257,8 @@ const TOOLS = [
 
 const INSTRUCTIONS = "Live IFS Cloud environments" + (envNames.length ? " (" + envNames.join(", ") + ")" : "") + ", as the signed-in user, never PROD: " +
   "custom events and their Execute Online SQL actions, custom fields, Quick Reports, lobby pages, IFS's data dictionary, any projection read, read-only SQL. " +
-  "There is no IFS source here: look every LU, view, table and column name up with ifs_env_describe before writing SQL, an event or a Quick Report, and run new SQL with ifs_env_sql before saving it anywhere. " +
+  "There is no IFS source here: look every LU, view, table and column name up with ifs_env_describe before writing SQL, an event or a Quick Report, and run new SQL with ifs_env_sql before saving it anywhere. ifs_env_navigator finds a screen, its menu path and its projection by its label; ifs_env_export_csv writes a query's rows to a CSV file instead of the conversation. " +
+  "On an environment not checked before, or when a call fails with an unknown field or a missing resource, run ifs_env_check: it says which tools work with that environment's IFS release. " +
   "Writes are dry runs unless apply is true: show the user the dry run, and apply only after they say so.";
 
 let inFlight = 0, closing = false;

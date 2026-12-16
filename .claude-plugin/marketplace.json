@@ -1,0 +1,14 @@
+{
+  "name": "ifs-cloud-mcp",
+  "owner": {
+    "name": "TharshanSM",
+    "url": "https://github.com/TharshanSM"
+  },
+  "plugins": [
+    {
+      "name": "ifs-cloud-mcp",
+      "source": "./",
+      "description": "IFS Cloud consultant tools: custom events, custom fields, Quick Reports, lobby pages, screen search and read-only queries, as you, never in production."
+    }
+  ]
+}

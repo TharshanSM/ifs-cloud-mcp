@@ -1,0 +1,75 @@
+{
+  "manifest_version": "0.3",
+  "name": "ifs-cloud-mcp",
+  "display_name": "ifs-cloud-mcp (IFS Cloud consultant tools)",
+  "version": "0.2.0",
+  "description": "Custom events, custom fields, Quick Reports, lobby pages, screen search and read-only queries in IFS Cloud, as you, never in production.",
+  "long_description": "An MCP server for IFS Cloud technical consultants. Claude works in your IFS Cloud environments as you - with your own sign-in and permissions - and never in production.\n\n- **Answer functional questions**: look up any LU, view or table in IFS's own data dictionary, find a screen and its menu path, run read-only SQL, export rows to CSV.\n- **Build configuration**: custom events with Execute Online SQL actions, custom fields, Quick Reports and lobby pages.\n- **Every change is a dry run first**: you see each call it would make; nothing is written until you say so. Mark an environment read-only and nothing is written there at all.\n\nSetup: one IAM client per environment (see the README), then enter your environments' host names in the settings below.\n\nNot affiliated with or endorsed by IFS.",
+  "author": {
+    "name": "TharshanSM",
+    "url": "https://github.com/TharshanSM"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TharshanSM/ifs-cloud-mcp.git"
+  },
+  "homepage": "https://github.com/TharshanSM/ifs-cloud-mcp",
+  "documentation": "https://github.com/TharshanSM/ifs-cloud-mcp#readme",
+  "support": "https://github.com/TharshanSM/ifs-cloud-mcp/issues",
+  "license": "MIT",
+  "keywords": ["ifs", "ifs-cloud", "erp", "custom-events", "quick-reports", "lobby"],
+  "server": {
+    "type": "node",
+    "entry_point": "server.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server.js"],
+      "env": {
+        "IFS_ENVIRONMENTS": "${user_config.environments}",
+        "IFS_READ_ONLY": "${user_config.read_only}"
+      }
+    }
+  },
+  "user_config": {
+    "environments": {
+      "type": "string",
+      "title": "IFS environments",
+      "description": "Host names, comma-separated, e.g. acme-cfg.ifs.cloud, acme-uat.ifs.cloud. Each is named by its suffix (-cfg is CFG, -uat is UAT). Production hosts (a bare acme.ifs.cloud) are refused. Each needs the IAM client from the README's step 3.",
+      "required": true
+    },
+    "read_only": {
+      "type": "string",
+      "title": "Read-only environments (optional)",
+      "description": "Names whose writes always stay dry runs, comma-separated, e.g. UAT - or * for every environment.",
+      "required": false,
+      "default": ""
+    }
+  },
+  "tools": [
+    { "name": "ifs_env_status", "description": "The configured environments and whether you are signed in to each." },
+    { "name": "ifs_env_setup", "description": "How to set up an environment once: the setting and the IAM client to create in IFS." },
+    { "name": "ifs_env_login", "description": "Sign in to an environment through IFS's own login in your browser." },
+    { "name": "ifs_env_check", "description": "Check that each tool works with this environment's IFS release, from its own metadata; nothing is written." },
+    { "name": "ifs_env_get", "description": "Read any projection, as you." },
+    { "name": "ifs_env_sql", "description": "Run a read-only SELECT or WITH query, with your privileges." },
+    { "name": "ifs_env_export_csv", "description": "Write a read-only query's rows to a CSV file on your PC instead of the chat." },
+    { "name": "ifs_env_describe", "description": "IFS's own data dictionary: an LU, view or table with every column, its prompt, flags and references." },
+    { "name": "ifs_env_navigator", "description": "Find a screen by its menu label: its menu path, projection, whether you may open it, and a link." },
+    { "name": "ifs_env_events", "description": "Custom events and their actions, with the SQL." },
+    { "name": "ifs_env_custom_fields", "description": "An entity's custom fields and their settings." },
+    { "name": "ifs_env_create_event", "description": "Create a custom event with an Execute Online SQL action (dry run first)." },
+    { "name": "ifs_env_set_action", "description": "Change an event action's SQL, description or enabled state (dry run first)." },
+    { "name": "ifs_env_create_custom_field", "description": "Create a persistent custom field and approve or publish it (dry run first)." },
+    { "name": "ifs_env_quick_report", "description": "List, show or create SQL Quick Reports (dry run first)." },
+    { "name": "ifs_env_lobby", "description": "List, show, create or remove lobby pages with Counter and Bar Chart elements (dry run first)." }
+  ],
+  "privacy_policies": [
+    "https://github.com/TharshanSM/ifs-cloud-mcp#privacy"
+  ],
+  "compatibility": {
+    "platforms": ["win32", "darwin", "linux"],
+    "runtimes": {
+      "node": ">=20.0.0"
+    }
+  }
+}

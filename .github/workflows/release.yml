@@ -1,0 +1,33 @@
+# Pushing a tag such as v0.2.0 tests the code, builds the Claude Desktop
+# extension (dist/ifs-cloud-mcp-<version>.mcpb) and publishes it as a GitHub
+# release. The tag must match the version in package.json and manifest.json.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: The tag matches the version
+        run: |
+          v=$(node -p "require('./package.json').version")
+          test "v$v" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME, but package.json says $v"; exit 1; }
+      - run: node test/run.js
+      - run: node scripts/pack-mcpb.js
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.mcpb \
+            --title "ifs-cloud-mcp $GITHUB_REF_NAME" \
+            --notes "Claude Desktop: download the .mcpb below and double-click it (or install it in Claude Desktop under Settings > Extensions), then enter your environments. Everything else: see the README."

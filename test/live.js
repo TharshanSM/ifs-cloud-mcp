@@ -5,13 +5,24 @@
 // projection calls the tools make. Every name and value here is made up.
 
 const http = require("http");
+const fs = require("fs");
+const os = require("os");
 const crypto = require("crypto");
 const path = require("path");
 
 const HOME = path.resolve(__dirname, "..");
 const { checkHost, envFromHost } = require(path.join(HOME, "lib/hosts"));
 const { Hub, call, errText } = require(path.join(HOME, "lib/client"));
-const L = require(path.join(HOME, "lib/tools"));
+const tools = require(path.join(HOME, "lib/tools"));
+// The tools as the tests call them: the stub tags each call it gets with the
+// tool that sent it, for the coverage check at the end (tests run one at a time).
+const TOOL_OF = { sql: "ifs_env_sql", exportCsv: "ifs_env_export_csv", describe: "ifs_env_describe", navigator: "ifs_env_navigator", events: "ifs_env_events",
+  customFields: "ifs_env_custom_fields", createEvent: "ifs_env_create_event", setAction: "ifs_env_set_action", createCustomField: "ifs_env_create_custom_field",
+  quickReport: "ifs_env_quick_report", lobby: "ifs_env_lobby" };
+let calling = null;
+const L = Object.assign({}, tools);
+for (const [fn, tool] of Object.entries(TOOL_OF)) L[fn] = async (...a) => { calling = tool; try { return await tools[fn](...a); } finally { calling = null; } };
+const compat = require(path.join(HOME, "lib/compat"));
 
 const REALM = "acmecfg";
 const b64url = (s) => Buffer.from(s).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -24,6 +35,7 @@ function stubIfs() {
     columns: { CUSTOMER_ORDER_TAB: [{ ColumnName: "ORDER_NO", OldValue: false, NewValue: true, DataType: "STRING" }, { ColumnName: "ROWSTATE", OldValue: false, NewValue: false, DataType: "STRING" }] },
     attrs: [], reports: {}, staged: {}, qrStage: 0, nextQr: 77, published: [],
     lb: lobbySeed(), lbn: 0,
+    nav: navSeed(),
   };
   const jwt = (claims) => b64url('{"alg":"none"}') + "." + b64url(JSON.stringify(claims)) + ".x";
   const issue = () => {
@@ -74,7 +86,7 @@ function stubIfs() {
     if (isLobby) return lobbyStub(st, req.method, decodeURIComponent(u.pathname.slice(LP.length)), raw ? JSON.parse(raw) : null, res, json);
     const p = decodeURIComponent(u.pathname.slice(P.length)) + (u.search ? "?" + decodeURIComponent(u.search.slice(1)) : "");
     const body = raw ? JSON.parse(raw) : null;
-    st.log.push({ method: req.method, path: p, body, ifMatch: req.headers["if-match"] });
+    st.log.push({ method: req.method, path: p, body, ifMatch: req.headers["if-match"], tool: calling });
     const m = req.method;
     let x;
 
@@ -128,19 +140,45 @@ function stubIfs() {
     }
     if (m === "POST" && /^EntityConfigHandling\.svc\/(ApproveAttribute|Approve|Publish)$/.test(p)) return json(res, 204);
 
+    // a projection's own description, as IFS answers it (OData CSDL JSON); st.metaEdit(projection, doc)
+    // makes it another release's, st.metaStatus[projection] answers 403 or 404 instead
+    if (m === "GET" && (x = /^([A-Za-z]+)\.svc\/\$metadata$/.exec(p))) {
+      st.metaReads = (st.metaReads || 0) + 1;
+      if (st.metaStatus && st.metaStatus[x[1]]) return json(res, st.metaStatus[x[1]], { error: { code: "X", message: "no" } });
+      const doc = csdlFor(x[1]);
+      if (!doc) return json(res, 404, { error: { code: "NOT_FOUND", message: "Resource not found" } });
+      if (st.metaEdit) st.metaEdit(x[1], doc);
+      return json(res, 200, doc);
+    }
+
+    // the navigator: contains(tolower(Label),'x') and ..., PageType eq '/T' or ..., Id eq N or ...
+    if (m === "GET" && p.startsWith("ClientNavigator.svc/NavigatorEntries?")) {
+      const words = [...p.matchAll(/contains\(tolower\(Label\),'((?:[^']|'')*)'\)/g)].map((x) => x[1].replace(/''/g, "'"));
+      const kinds = [...p.matchAll(/PageType eq '([^']*)'/g)].map((x) => x[1]);
+      const ids = [...p.matchAll(/\bId eq (\d+)/g)].map((x) => Number(x[1]));
+      const rows = st.nav.filter((e) => words.every((w) => e.Label.toLowerCase().indexOf(w) >= 0) && (!kinds.length || kinds.indexOf(e.PageType) >= 0) && (!ids.length || ids.indexOf(e.Id) >= 0));
+      return json(res, 200, { "@odata.count": rows.length, value: rows });
+    }
+
     // quick reports: real state, so the scratch report and user reports live side by side
     if (m === "GET" && p.startsWith("QuickReportHandling.svc/ReportCategorySet")) return json(res, 200, { value: [{ CategoryId: 1, Description: "Sales" }, { CategoryId: 2, Description: "Finance" }] });
     if (m === "GET" && p.startsWith("QuickReportHandling.svc/QuickReportSet?")) {
       const sw = /startswith\(tolower\(Description\),'([^']*)'\)/.exec(p), eq = /tolower\(Description\) eq '([^']*)'/.exec(p);
       return json(res, 200, { value: Object.values(st.reports).filter((r) => (!sw || r.Description.toLowerCase().startsWith(sw[1])) && (!eq || r.Description.toLowerCase() === eq[1])) });
     }
-    if ((x = /^QuickReportHandling\.svc\/QuickReportSet\(QuickReportId=(\d+)\)$/.exec(p))) {
+    if ((x = /^QuickReportHandling\.svc\/QuickReportSet\(QuickReportId=(\d+)\)(\?\$select=[A-Za-z,]+)?$/.exec(p))) {
       const r = st.reports[x[1]];
       if (!r) return json(res, 404, { error: { code: "DATABASE_ERROR", message: "The Quick Report does not exist." } });
       if (m === "GET") return json(res, 200, r);
       if (m === "PATCH") {
         if (/BROKEN/.test(body.SqlExpression || "")) return json(res, 400, { error: { code: "DATABASE_ERROR", message: "ORA-00942: table or view does not exist" } });
-        Object.assign(r, body); st.sql = r.SqlExpression; return json(res, 204);
+        if (st.badSql && st.badSql.test(body.SqlExpression || "")) return json(res, 500, { error: { code: "DATABASE_ERROR", message: "Database error occurred. Contact administrator.", details: [{ message: "ORA-20105: QuickReport.SQL_EXPRESSION: Sql Expression is wrong [" + body.SqlExpression + "]." }] } });
+        Object.assign(r, body); st.sql = r.SqlExpression; (st.sqlLog = st.sqlLog || []).push(st.sql);
+        // the columns IFS works out from the SQL - given here only for the stale-cache tests
+        if (/STALE_TEST/.test(st.sql)) r.DataTypesAttr = "!QUICK_REPORT\n$FRESH_COL=STRING\n";
+        else if (/EXPR_TEST/.test(st.sql)) r.DataTypesAttr = "!QUICK_REPORT\n$COUNT(*)=NUMBER\n$'A'||'B'=STRING\n";
+        else delete r.DataTypesAttr;
+        return json(res, 204);
       }
     }
     if (m === "POST" && p === "QuickReportHandling.svc/QuickReportVirtualSet") { const k = "QRK" + (++st.qrStage); st.staged[k] = body; return json(res, 201, Object.assign({ Objkey: k }, body)); }
@@ -155,6 +193,23 @@ function stubIfs() {
     if (m === "POST" && /QuickReportVirtual_CleanupVirtualEntity$/.test(p)) return st.failCleanup ? json(res, 500, { error: { code: "X", message: "cleanup refused" } }) : json(res, 204);
     if (m === "POST" && p === "QuickReportHandling.svc/PublishAction") { st.published.push(body.QuickReportId); return json(res, 204); }
     if (m === "GET" && (x = /^QuickReports\.svc\/QuickReport_(\d+)\(/.exec(p)) && st.reports[x[1]]) {
+      st.qrReads = (st.qrReads || 0) + 1;
+      // IFS's cache of the report's projection lagging the PATCH: the previous answer, st.stale.reads times
+      if (st.stale && st.stale.reads > 0) { st.stale.reads--; return json(res, 200, { value: st.stale.rows }); }
+      if (/STALE_TEST/.test(st.sql || "")) return json(res, 200, { value: [{ "@odata.etag": "e", C1_FRESH_COL: "fresh" }] });
+      // the release check: a view's columns asked for no rows, and the module register
+      if (/ WHERE 1 = 0$/.test(st.sql || "")) return json(res, 200, { value: [] });
+      if (/FROM module WHERE module = 'FNDBAS'/.test(st.sql || "")) return json(res, 200, { value: [{ C1_VERSION: st.release || "25.1.0" }] });
+      if (/EXPR_TEST/.test(st.sql || "")) return json(res, 200, { value: [{ C1_COUNT___: 3, C2__A____B_: "ab" }] });
+      // the CSV export: awkward values, an empty answer, and an answer in two pages
+      if (/CSV_TEST/.test(st.sql || "")) return json(res, 200, { value: [
+        { "@odata.etag": "e", C1_ORDER_NO: "A1", C2_NOTE: "say \"hi\", ok", C3_FORMULA: "=1+1", C4_AMOUNT: -5, C5_TEXT: "-x", C6_EMPTY: null },
+        { C1_ORDER_NO: "B2", C2_NOTE: "line1\nline2", C3_FORMULA: "@SUM", C4_AMOUNT: 12.5, C5_TEXT: "-12", C6_EMPTY: "" }] });
+      if (/CSV_EMPTY/.test(st.sql || "")) return json(res, 200, { value: [] });
+      if (/CSV_PAGED/.test(st.sql || "")) {
+        if (/skiptoken=2/.test(p)) return json(res, 200, { value: [{ C1_N: 3 }, { C1_N: 4 }] });
+        return json(res, 200, { "@odata.nextLink": st.origin + "/main/ifsapplications/projection/v1/QuickReports.svc/QuickReport_" + x[1] + "()?$skiptoken=2", value: [{ C1_N: 1 }, { C1_N: 2 }] });
+      }
       if (/dictionary_sys_/i.test(st.sql || "")) return json(res, 200, { value: require("./describe").dictionary(st.sql) });
       // the lobby tool's two kinds of query: which pages name an element, and a data source's test run
       if ((x = /FROM composite_page WHERE dbms_lob\.instr\(value, '([^']+)'\) > 0/.exec(st.sql || ""))) return json(res, 200, { value: Object.values(st.lb.pages).filter((pg) => JSON.stringify(pg).indexOf(x[1]) >= 0).map((pg) => ({ C1_ID: pg.PageId })) });
@@ -183,7 +238,7 @@ function lobbySeed() {
 }
 function lobbyStub(st, m, p, body, res, json) {
   const L = st.lb;
-  st.log.push({ method: m, path: "lobby:" + p.split("?")[0], body });
+  st.log.push({ method: m, path: "lobby:" + p.split("?")[0], body, tool: calling });
   let x;
   const pageOut = (pg) => {
     const ids = [];
@@ -246,9 +301,59 @@ const without = (o, ks) => { const c = Object.assign({}, o); for (const k of ks)
 // The "browser": follow the sign-in page's redirect to the loopback listener.
 const browser = (st) => (url) => {
   st.opened = (st.opened || 0) + 1;
-  fetch(url, { redirect: "manual" }).then((r) => fetch(r.headers.get("location"))).catch((e) => { st.browserError = e.message; });
+  fetch(url, { redirect: "manual" }).then((r) => { st.callbackUrl = r.headers.get("location"); return fetch(st.callbackUrl); }).catch((e) => { st.browserError = e.message; });
   return true;
 };
+
+// A projection's CSDL JSON as IFS gives it, holding what the tools need of it
+// (lib/compat.js) - so a test can take one thing away and see what happens.
+// null for a projection no tool uses.
+function csdlFor(proj) {
+  const ns = "IfsApp." + proj;
+  const schema = {}, container = { $Kind: "EntityContainer" };
+  const type = (name) => (schema[name] = schema[name] || { $Kind: "EntityType", $Key: ["Objkey"] });
+  let any = false;
+  for (const n of new Set([].concat(...Object.values(compat.NEEDS)))) {
+    const need = compat.parseNeed(n);
+    if (need.kind !== "projection" || need.projection !== proj) continue;
+    any = true;
+    if (need.params.length) {
+      schema[need.name] = [{ $Kind: "Action", $Parameter: need.params.map((p) => ({ $Name: p, $Type: "Edm.String" })) }];
+      container[need.name] = { $Action: ns + "." + need.name };
+      continue;
+    }
+    const tn = need.name + "Type";
+    container[need.name] = { $Collection: true, $Type: ns + "." + tn };
+    const ty = type(tn);
+    if (!need.member) { for (const pr of need.props) ty[pr] = { $Type: "Edm.String" }; continue; }
+    if (need.props.length) {
+      ty[need.member] = { $Kind: "NavigationProperty", $Type: ns + "." + need.member + "Type", $Collection: true };
+      const target = type(need.member + "Type");
+      for (const pr of need.props) target[pr] = { $Type: "Edm.String" };
+    } else {
+      schema[need.member] = [{ $Kind: "Action", $IsBound: true, $Parameter: [{ $Name: "it", $Type: ns + "." + tn }] }];
+    }
+  }
+  if (!any) return null;
+  schema.Container = container;
+  return { $Version: "4.01", $EntityContainer: ns + ".Container", [ns]: schema };
+}
+
+// A navigator: two folders deep, one screen in two menus, an assistant not
+// granted, a lobby, an internal page with its own route, and a folder whose
+// label matches (folders are never listed).
+function navSeed() {
+  const e = (Id, ParentId, Label, PageType, Client, Page, Projection, extra) => Object.assign({ Id, ParentId, Label, PageType, Client: Client || null, Page: Page || null, Projection: Projection || null, EntryGranted: true, HomeForEntity: null, Hidden: false, ScopeId: "global" }, extra || {});
+  return [
+    e(1, 0, "Sales", null), e(2, 1, "Order", null), e(10, 0, "Service", null),
+    e(3, 2, "Customer Order", "/Page", "CustomerOrder", "Form", "CustomerOrderHandling", { HomeForEntity: "CustomerOrder" }),
+    e(4, 10, "Customer Order", "/Page", "CustomerOrder", "Form", "CustomerOrderHandling"),
+    e(5, 2, "Copy Customer Order", "/Assistant", "CopyCustomerOrder", "Assistant", "CopyCustomerOrder", { EntryGranted: false }),
+    e(6, 2, "Order Lobby", "/Lobby", "OrderNavigator", "abc-123", "OrderNavigator"),
+    e(7, 2, "Reservations for Customer Order Line", "/Internal", "Res", "page/Res/Form?initcontext=Source:'Line'", "Res"),
+    e(8, 1, "Customer Order Analysis", null),
+  ];
+}
 
 module.exports = async function liveTests(ok, has, lacks) {
   // ---- hosts: PROD and anything unidentified are refused
@@ -278,7 +383,7 @@ module.exports = async function liveTests(ok, has, lacks) {
 
   // ---- the stub environment
   const { st, server } = await stubIfs();
-  const hub = new Hub({ environments: { CFG: { host: "acme-cfg.ifs.cloud", port: 0 } } }, { originFor: () => st.origin, openBrowser: browser(st) });
+  const hub = new Hub({ environments: { CFG: { host: "acme-cfg.ifs.cloud", port: 0 } } }, { originFor: () => st.origin, openBrowser: browser(st), saveGapMs: 0 });
   try {
     const writes = () => st.log.filter((e) => e.method !== "GET" && e.method !== "TOKEN").length;
 
@@ -291,6 +396,33 @@ module.exports = async function liveTests(ok, has, lacks) {
     ok(st.authorize && st.authorize.code_challenge_method === "S256" && st.authorize.client_id === "IFS_Cloud_MCP" && /^http:\/\/127\.0\.0\.1:\d+\/callback$/.test(st.authorize.redirect_uri) && st.authorize.scope === "openid microprofile-jwt",
       "the sign-in asks for PKCE S256, the loopback redirect and IFS's scope", JSON.stringify(st.authorize));
     has(L.status(hub), "signed in as TESTER@example.com", "status says who");
+
+    // a reload of the "Signed in" tab still gets an answer, and does not spend the code again
+    const tokensBefore = st.log.filter((e) => e.method === "TOKEN").length;
+    const reload = await fetch(st.callbackUrl);
+    const reloadText = await reload.text();
+    ok(reload.status === 200 && /Already signed in to CFG as TESTER@example\.com/.test(reloadText), "a reload of the callback after the sign-in says so instead of 'refused to connect'", reload.status + " " + reloadText);
+    ok(st.log.filter((e) => e.method === "TOKEN").length === tokensBefore, "and exchanges no code");
+
+    // no browser opened: the call that starts the sign-in hands back its address soon; a later call waits longer
+    const quiet = new Hub({ environments: { CFG: { host: "acme-cfg.ifs.cloud", port: 0 } } }, { originFor: () => st.origin, openBrowser: () => true, waits: { first: 60, next: 400 } });
+    let t0 = Date.now(), msg = "";
+    try { await L.login(quiet, {}); } catch (e) { msg = e.message; }
+    const firstMs = Date.now() - t0;
+    ok(/Waiting for the sign-in to CFG in your browser\. .* open this address: http:\/\/127\.0\.0\.1:\d+\/auth\/realms\/\w+\/protocol\/openid-connect\/auth\?/.test(msg) && firstMs < 350, "a sign-in nobody finishes hands back its address after the first, short wait", firstMs + "ms " + msg);
+    has(L.status(quiet), "sign-in open in the browser", "status says the sign-in is open");
+    t0 = Date.now(); msg = "";
+    try { await L.login(quiet, {}); } catch (e) { msg = e.message; }
+    ok(/open this address/.test(msg) && Date.now() - t0 >= 350, "the next call waits the longer time for the same sign-in", (Date.now() - t0) + "ms");
+    // the person cancels it in the browser: the listener answers, the login fails, a reload says it is over
+    const qs = quiet.session("CFG"), qurl = new URL(qs.pending.url), qstate = qurl.searchParams.get("state");
+    const qcb = new URL(qurl.searchParams.get("redirect_uri"));
+    qcb.searchParams.set("state", qstate); qcb.searchParams.set("error", "access_denied");
+    const cancelled = await fetch(qcb);
+    ok(cancelled.status === 400 && /Sign-in failed - access_denied/.test(await cancelled.text()) && !qs.pending, "a cancelled sign-in ends it", cancelled.status);
+    const again = await fetch(qcb);
+    has(await again.text(), "This sign-in is over. Ask your AI assistant to sign in to CFG again.", "and a reload says it is over");
+    ok((await fetch(st.callbackUrl).catch(() => ({ status: "refused" }))).status === "refused", "a new sign-in closed the earlier one's lingering listener");
 
     // a token IFS no longer accepts is renewed once, through the refresh token
     st.tokens.clear();
@@ -402,6 +534,31 @@ module.exports = async function liveTests(ok, has, lacks) {
     ok(st.log.some((l) => /^QuickReports\.svc\/QuickReport_77\(\)\?\$top=51$/.test(l.path)), "the run asks one row past max_rows");
     await L.sql(hub, { sql: "SELECT 1 FROM dual", params: { COMPANY: "10", "BAD NAME": "x" } });
     ok(st.log.some((l) => l.path === "QuickReports.svc/QuickReport_77(COMPANY='10')?$top=51"), "parameters are passed, bad names dropped", st.log.map((l) => l.path).filter((p) => /QuickReport_77/.test(p)).join(" "));
+
+    // IFS's cache of the scratch report's projection still holding the previous SQL (two saves in
+    // one second share a version): the answer is checked against DataTypesAttr, and saved again
+    const saves = () => st.sqlLog.length;
+    st.stale = { reads: 1, rows: [{ C1_ORDER_NO: "A1", C2_STATE: "Released" }] };
+    let reads0 = st.qrReads, saves0 = saves();
+    r = await L.sql(hub, { sql: "SELECT 'fresh' fresh_col FROM dual WHERE 'STALE_TEST' IS NOT NULL" });
+    ok(/FRESH_COL\nfresh/.test(r) && !/ORDER_NO/.test(r) && st.qrReads - reads0 === 2 && saves() - saves0 === 2, "an answer with the previous query's columns makes the SQL be saved and read again", (st.qrReads - reads0) + " reads, " + (saves() - saves0) + " saves: " + r);
+    st.stale = { reads: 99, rows: [{ C1_ORDER_NO: "A1", C2_STATE: "Released" }] };
+    saves0 = saves();
+    r = await L.sql(hub, { sql: "SELECT 'fresh' fresh_col FROM dual WHERE 'STALE_TEST' IS NOT NULL" });
+    has(r, "IFS answered with an earlier query's result (columns ORDER_NO,STATE, not FRESH_COL) even after 3 saves of the SQL", "and never shown as this query's if it stays stale");
+    ok(saves() - saves0 === 3, "three saves at most", saves() - saves0);
+    lacks(r, "A1", "no stale rows are shown");
+    st.stale = null;
+    // the cause, avoided: a save waits until the gap since the last one has passed
+    hub.session("CFG").io.saveGapMs = 300;
+    let t1 = Date.now();
+    await L.sql(hub, { sql: "SELECT 1 FROM dual" });
+    await L.sql(hub, { sql: "SELECT 2 FROM dual" });
+    ok(Date.now() - t1 >= 300, "two queries in a row are saved at least the gap apart (IFS versions a Quick Report's projection to the second)", (Date.now() - t1) + " ms");
+    hub.session("CFG").io.saveGapMs = 0;
+    reads0 = st.qrReads;
+    r = await L.sql(hub, { sql: "SELECT COUNT(*), 'a' || 'b' FROM dual WHERE 'EXPR_TEST' IS NOT NULL" });
+    ok(/COUNT___\t_A____B_\n3\tab/.test(r) && st.qrReads - reads0 === 1, "an unaliased expression's column name matches IFS's (COUNT(*) is COUNT___) at the first read", (st.qrReads - reads0) + " reads: " + r);
     await L.sql(hub, { sql: "SELECT 1 FROM dual", params: { COMPANY: "1% & 'x'/y" } });
     ok(st.log.some((l) => l.path === "QuickReports.svc/QuickReport_77(COMPANY='1% & ''x''/y')?$top=51"), "a value is encoded in the URL and its quotes doubled", st.log.map((l) => l.path).filter((p) => /QuickReport_77/.test(p)).pop());
 
@@ -590,6 +747,138 @@ module.exports = async function liveTests(ok, has, lacks) {
     has(await L.lobby(hub, { remove: true, page_id: LB.pg1 }), "Its elements and their data sources are kept", "without with_parts the parts stay");
 
     await require("./describe")(ok, has, lacks, { hub, st, L });
+
+    // ---- the navigator
+    r = await L.navigator(hub, { search: "customer order" });
+    has(r, "3 screen(s) in the navigator with \"customer order\" in the label:", "navigator: one line per screen, folders left out");
+    ok(/label:\n\nCustomer Order - page CustomerOrder\/Form, projection CustomerOrderHandling\n   menu: Sales > Order > Customer Order\n   menu: Service > Customer Order\n   the home page of entity CustomerOrder\n   open: http:\/\/127\.0\.0\.1:\d+\/main\/ifsapplications\/web\/page\/CustomerOrder\/Form/.test(r),
+      "navigator: the exact label first, every menu it is in, its entity and its link", r);
+    has(r, "Copy Customer Order - assistant CopyCustomerOrder/Assistant, projection CopyCustomerOrder  (NOT granted to you)", "navigator: an assistant the user may not open");
+    has(r, "an assistant: its steps can call other projections than CopyCustomerOrder", "navigator: an assistant's warning");
+    has(r, "/main/ifsapplications/web/assistant/CopyCustomerOrder/Assistant", "navigator: an assistant's route");
+    has(r, "/main/ifsapplications/web/page/Res/Form?initcontext=Source:'Line'", "navigator: an internal page's own route");
+    lacks(r, "Customer Order Analysis", "navigator: a folder is not a screen");
+    r = await L.navigator(hub, { search: "order lobby" });
+    has(r, "Order Lobby - lobby abc-123", "navigator: a lobby");
+    has(r, "/main/ifsapplications/web/lobby/abc-123", "navigator: a lobby's link");
+    r = await L.navigator(hub, { search: "copy order" });
+    has(r, "with \"copy order\" in the label (every word, anywhere in the label)", "navigator: no full match falls back to every word");
+    has(r, "Copy Customer Order", "navigator: and finds it");
+    has(await L.navigator(hub, { search: "nothing like it" }), "No screen in CFG's navigator has \"nothing like it\" in its label", "navigator: nothing found");
+    has(await L.navigator(hub, { search: "x" }), "search is 2-80 characters", "navigator: too short");
+    has(await L.navigator(hub, { search: "a<script>" }), "search is 2-80 characters", "navigator: odd characters are refused");
+
+    // ---- the CSV export
+    const csvDir = fs.mkdtempSync(path.join(os.tmpdir(), "ifs-cloud-mcp-csv-"));
+    try {
+      const out = path.join(csvDir, "orders.csv");
+      r = await L.exportCsv(hub, { sql: "SELECT * FROM x WHERE 'CSV_TEST' IS NOT NULL", csv_file: out });
+      has(r, "saved 2 rows of 6 columns to " + out, "export: the count and the file");
+      has(r, "Columns: ORDER_NO, NOTE, FORMULA, AMOUNT, TEXT, EMPTY\nThe rows were written to the file only, not shown here.", "export: the columns, and no rows in the answer");
+      lacks(r, "say", "export: no value reaches the conversation");
+      const csv = fs.readFileSync(out, "utf8");
+      ok(csv === "\uFEFFORDER_NO,NOTE,FORMULA,AMOUNT,TEXT,EMPTY\r\nA1,\"say \"\"hi\"\", ok\",'=1+1,-5,'-x,\r\nB2,\"line1\nline2\",'@SUM,12.5,-12,\r\n",
+        "export: BOM, quoting, formula cells defused, numbers and negative numbers as they are", JSON.stringify(csv));
+      ok(st.log.some((l) => /QuickReport_77\(\)\?\$top=10001$/.test(l.path)), "export: 10000 rows by default", st.log.map((l) => l.path).filter((p) => /QuickReport_77/.test(p)).pop());
+      has(await L.exportCsv(hub, { sql: "SELECT * FROM x WHERE 'CSV_TEST' IS NOT NULL", csv_file: out }), "exists already - pass overwrite: true", "export: an existing file is not replaced by default");
+      has(await L.exportCsv(hub, { sql: "SELECT * FROM x WHERE 'CSV_TEST' IS NOT NULL", csv_file: out, overwrite: true, max_rows: 1 }), "saved 1 rows of 6 columns", "export: overwrite replaces it");
+      ok(fs.readFileSync(out, "utf8").split("\r\n").length === 3, "export: max_rows is kept to");
+      has(await L.exportCsv(hub, { sql: "SELECT * FROM x WHERE 'CSV_TEST' IS NOT NULL", csv_file: out, overwrite: true, max_rows: 1 }), "More rows exist: raise max_rows (up to 100000)", "export: says when more rows exist");
+      const paged = path.join(csvDir, "paged.csv");
+      has(await L.exportCsv(hub, { sql: "SELECT n FROM x WHERE 'CSV_PAGED' IS NOT NULL", csv_file: paged }), "saved 4 rows of 1 columns", "export: a paged answer is followed to its end");
+      ok(fs.readFileSync(paged, "utf8") === "\uFEFFN\r\n1\r\n2\r\n3\r\n4\r\n", "export: every page's rows, in order", fs.readFileSync(paged, "utf8"));
+      const none = path.join(csvDir, "none.csv");
+      has(await L.exportCsv(hub, { sql: "SELECT * FROM x WHERE 'CSV_EMPTY' IS NOT NULL", csv_file: none }), "0 rows", "export: an empty answer");
+      ok(!fs.existsSync(none), "export: writes no file for it");
+      before = st.log.length;
+      has(await L.exportCsv(hub, { sql: "SELECT 1 FROM dual", csv_file: "orders.csv" }), "csv_file is the full path of a .csv file", "export: a relative path is refused");
+      has(await L.exportCsv(hub, { sql: "SELECT 1 FROM dual", csv_file: path.join(csvDir, "orders.txt") }), "csv_file is the full path of a .csv file", "export: only .csv");
+      has(await L.exportCsv(hub, { sql: "SELECT 1 FROM dual", csv_file: path.join(csvDir, "no-such-folder", "x.csv") }), "does not exist", "export: the folder must exist");
+      has(await L.exportCsv(hub, { sql: "DELETE FROM x", csv_file: path.join(csvDir, "d.csv") }), "Only a SELECT or WITH query", "export: queries only");
+      ok(st.log.length === before, "export: and nothing was sent for those");
+      r = await L.sql(hub, { sql: "SELECT * FROM x WHERE 'CSV_TEST' IS NOT NULL", csv_file: path.join(csvDir, "sneaky.csv") });
+      ok(/ORDER_NO\tNOTE/.test(r) && !fs.existsSync(path.join(csvDir, "sneaky.csv")), "ifs_env_sql never writes a file, whatever it is passed", r);
+    } finally { fs.rmSync(csvDir, { recursive: true, force: true }); }
+
+    // ---- a read-only environment: apply stays a dry run
+    const roHub = new Hub({ environments: { CFG: { host: "acme-cfg.ifs.cloud", port: 0, read_only: true } } }, { originFor: () => st.origin, openBrowser: browser(st), saveGapMs: 0 });
+    has(L.status(roHub), "(CFG, client IFS_Cloud_MCP, read-only)", "status marks a read-only environment");
+    const savesBefore = st.log.filter((l) => l.path === "QuickReportHandling.svc/SaveNewAction").length;
+    r = await L.quickReport(roHub, { title: "Read only test", sql: "SELECT 1 FROM dual", apply: true });
+    has(r, "Nothing was written: CFG is read-only (read_only in config.json, or IFS_READ_ONLY), so apply does not apply there. The calls it would make:", "apply on a read-only environment is refused, with the plan");
+    ok(st.log.filter((l) => l.path === "QuickReportHandling.svc/SaveNewAction").length === savesBefore, "and nothing was saved");
+    r = await L.sql(roHub, { sql: "SELECT order_no, state FROM customer_order" });
+    has(r, "2 rows", "queries still run on a read-only environment");
+
+    // ---- ifs_env_check: every tool against the environment's own descriptions
+    r = await L.check(hub, { fresh: true });
+    has(r, "IFS Cloud 25.1.0 - this server is built and tested on 25.1.x.", "the check names the release");
+    has(r, "Ready here (" + Object.keys(compat.NEEDS).length + "): ifs_env_sql, ", "every tool is ready on a 25.1 environment");
+    ok(!/NOT ready|open an issue/.test(r), "nothing is missing, nothing to report", r);
+    has(r, "Not checkable: ifs_env_lobby - ", "it says what it cannot see");
+    let metaBefore = st.metaReads;
+    await L.check(hub, {});
+    ok(st.metaReads === metaBefore, "a second check reads no description again", st.metaReads - metaBefore);
+
+    // another release: a field gone from one entity set
+    st.release = "23.1.4";
+    st.metaEdit = (proj, doc) => { if (proj === "EntityConfigHandling") delete doc["IfsApp.EntityConfigHandling"].CustomAttributesVirtualsType.TextFormat; };
+    r = await L.check(hub, { fresh: true });
+    has(r, "IFS Cloud 23.1.4 - this server is built and tested on 25.1.x; this release is not, so the check below is what is known about it.", "an untested release is named as such");
+    has(r, "NOT ready here (1):\n  ifs_env_create_custom_field:\n    - EntityConfigHandling: CustomAttributesVirtuals has no TextFormat", "a missing field makes its tool not ready");
+    has(r, "Ready here (" + (Object.keys(compat.NEEDS).length - 1) + "):", "and only that tool");
+    has(r, "open an issue at https://github.com/TharshanSM/ifs-cloud-mcp/issues with this (no host names in it):\n  IFS Cloud 23.1.4\n  ifs_env_create_custom_field: EntityConfigHandling.svc/CustomAttributesVirtuals{", "the answer ends with the text to report");
+    before = writes();
+    const cfGap = { lu: "CustomerOrder", attribute: "gap_note", prompt: "Gap note", length: 20 };
+    r = await L.createCustomField(hub, cfGap);
+    has(r, "Not started - ifs_env_create_custom_field needs what this environment does not have:\n  - EntityConfigHandling: CustomAttributesVirtuals has no TextFormat\nNothing was sent.", "a write that is not ready refuses, even its dry run");
+    r = await L.createCustomField(hub, Object.assign({ apply: true }, cfGap));
+    has(r, "Not started - ifs_env_create_custom_field", "and its apply");
+    ok(writes() === before, "nothing was written", writes() - before);
+    has(await L.createEvent(hub, { lu: "CustomerOrder", event_id: "C_GAP_TEST", table: "CUSTOMER_ORDER_TAB", fire_on: ["modify"], action: { sql: "BEGIN NULL; END;", enabled: false } }), "Dry run", "other writes still run");
+
+    // not granted, not there, a view IFS refuses
+    st.metaEdit = null;
+    st.metaStatus = { NewEventActionHandling: 403, ClientNavigator: 404 };
+    st.badSql = /dictionary_sys_tab_columns/;
+    r = await L.check(hub, { fresh: true });
+    has(r, "  ifs_env_create_event (not granted to you - a permission set, not the release):\n    - you are not granted projection NewEventActionHandling", "403: not granted");
+    has(r, "  ifs_env_navigator:\n    - projection ClientNavigator is not on this environment", "404: not there");
+    has(r, "  ifs_env_describe:\n    - view dictionary_sys_tab_columns: IFS refuses the query - the view, or one of these columns, is not there", "a view's columns IFS refuses");
+    ok(r.indexOf("ifs_env_create_event: ") < 0, "what is not granted is not in the report text", r);
+    before = writes();
+    r = await L.createEvent(hub, { lu: "CustomerOrder", event_id: "C_GAP_TEST", table: "CUSTOMER_ORDER_TAB", fire_on: ["modify"], action: { sql: "BEGIN NULL; END;", enabled: false }, apply: true });
+    has(r, "you are not granted projection NewEventActionHandling\nAsk your IFS administrator for a permission set that grants it. Nothing was sent.", "a write not granted says whom to ask");
+    ok(writes() === before, "and sends nothing", writes() - before);
+
+    st.release = null; st.metaStatus = null; st.badSql = null;
+    has(await L.check(hub, { fresh: true }), "Ready here (" + Object.keys(compat.NEEDS).length + "):", "fresh reads it all again");
+
+    // ---- every call a tool sent is in its NEEDS (lib/compat.js): the check, and
+    // a write's own check before it starts, look at nothing else
+    const needsOf = {};
+    for (const [tool, list] of Object.entries(compat.NEEDS)) needsOf[tool] = list.map(compat.parseNeed).filter((n) => n.kind === "projection");
+    const uncovered = new Set();
+    let seen = 0;
+    for (const l of st.log) {
+      if (!l.tool || l.method === "TOKEN" || /^lobby:/.test(l.path) || /\/\$metadata$/.test(l.path) || /^QuickReports\.svc\//.test(l.path)) continue;   // a Quick Report's own projection is one per report
+      seen++;
+      const qi = l.path.indexOf("?");
+      const query = qi < 0 ? "" : l.path.slice(qi + 1);
+      const m = /^(\w+)\.svc\/(\w+)(\(.*\))?(?:\/(?:IfsApp\.\w+\.)?(\w+))?$/.exec(qi < 0 ? l.path : l.path.slice(0, qi));
+      const what = l.tool + ": " + l.method + " " + l.path.split("?")[0].replace(/\(.*\)/, "(…)");
+      if (!m) { uncovered.add(what); continue; }
+      const [, proj, name, , member] = m;
+      const fields = new Set();
+      const sel = /(?:^|&)\$select=([^&]*)/.exec(query);
+      if (sel) sel[1].split(",").forEach((x) => fields.add(x));
+      if (l.body && typeof l.body === "object" && !Array.isArray(l.body)) Object.keys(l.body).forEach((x) => fields.add(x));
+      const mine = needsOf[l.tool].filter((n) => n.projection === proj && n.name === name && (n.member || null) === (member || null));
+      if (!mine.length) { uncovered.add(what); continue; }
+      const known = new Set([].concat(...mine.map((n) => n.props.concat(n.params))));
+      for (const x of fields) if (!known.has(x)) uncovered.add(what + " " + x);
+    }
+    ok(seen > 50 && !uncovered.size, "every call a tool sends is in its NEEDS in lib/compat.js", seen + " calls; not covered: " + [...uncovered].join("; "));
   } finally {
     server.close();
   }

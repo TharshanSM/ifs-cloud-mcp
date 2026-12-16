@@ -21,7 +21,7 @@ const has = (text, s, what) => ok(String(text).indexOf(s) >= 0, what + " - expec
 const lacks = (text, s, what) => ok(String(text).indexOf(s) < 0, what + " - did not expect " + JSON.stringify(s), text);
 
 // ---------------------------------------------------------------- config
-const { loadConfig, parseEnvVar } = require(path.join(HOME, "lib/config"));
+const { loadConfig, parseEnvVar, parseReadOnly } = require(path.join(HOME, "lib/config"));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ifs-cloud-mcp-test-"));
 const cfgFile = path.join(tmp, "config.json");
 fs.writeFileSync(cfgFile, JSON.stringify({ environments: { CFG: { host: "acme-cfg.ifs.cloud", port: 47900 }, LIVE: { host: "acme.ifs.cloud" } } }));
@@ -43,6 +43,23 @@ err = "";
 try { loadConfig({ IFS_CLOUD_MCP_CONFIG: path.join(tmp, "bad.json") }); } catch (e) { err = e.message; }
 has(err, "is not valid JSON", "config: a broken file");
 ok(Object.keys(loadConfig({ IFS_CLOUD_MCP_CONFIG: "", IFS_ENVIRONMENTS: "a-cfg.ifs.cloud" }).environments).indexOf("CFG") >= 0, "config: the variable alone is enough");
+// the home folder's .ifs-cloud-mcp/config.json, when no other file is named or next to server.js
+const homeDir = path.join(tmp, "home");
+fs.mkdirSync(path.join(homeDir, ".ifs-cloud-mcp"), { recursive: true });
+fs.writeFileSync(path.join(homeDir, ".ifs-cloud-mcp", "config.json"), JSON.stringify({ environments: { UAT: { host: "acme-uat.ifs.cloud", read_only: true } } }));
+if (!fs.existsSync(path.join(HOME, "config.json"))) {
+  c = loadConfig({}, { home: homeDir });
+  ok(c.file === path.join(homeDir, ".ifs-cloud-mcp", "config.json") && c.environments.UAT.read_only === true, "config: the home folder's .ifs-cloud-mcp/config.json is read", JSON.stringify(c));
+}
+c = loadConfig({ IFS_ENVIRONMENTS: "${user_config.environments}", IFS_READ_ONLY: "${user_config.read_only}", IFS_CLOUD_MCP_CONFIG: "${user_config.config}" }, { home: path.join(tmp, "nobody") });
+ok(Object.keys(c.environments).length === 0 || c.file === path.join(HOME, "config.json"), "config: settings an MCP client left unfilled count as empty", JSON.stringify(c));
+// read-only environments: IFS_READ_ONLY names them (any case), or * for all
+c = loadConfig({ IFS_CLOUD_MCP_CONFIG: cfgFile, IFS_ENVIRONMENTS: "acme-uat.ifs.cloud", IFS_READ_ONLY: "uat" });
+ok(c.environments.UAT.read_only === true && !c.environments.CFG.read_only, "config: IFS_READ_ONLY marks the named environment only", JSON.stringify(c.environments));
+ok(parseReadOnly("*", ["CFG", "UAT"]).join() === "CFG,UAT" && parseReadOnly("", ["CFG"]).length === 0, "config: * is every environment, nothing is none");
+err = "";
+try { loadConfig({ IFS_CLOUD_MCP_CONFIG: cfgFile, IFS_ENVIRONMENTS: "", IFS_READ_ONLY: "PRD" }); } catch (e) { err = e.message; }
+has(err, "IFS_READ_ONLY names PRD, which is not a configured environment (configured: CFG, LIVE)", "config: an unknown read-only name is refused, not ignored");
 
 // ---------------------------------------------------------------- MCP over stdio
 function mcp(lines, env) {
@@ -77,12 +94,26 @@ require("./live")(ok, has, lacks).then(() => mcp([
   has(ins, "(CFG, LIVE)", "instructions name the environments");
   has(ins, "look every LU, view, table and column name up with ifs_env_describe", "instructions send names to the dictionary");
   has(ins, "Writes are dry runs unless apply is true", "instructions: dry runs first");
+  has(ins, "run ifs_env_check: it says which tools work with that environment's IFS release", "instructions: check an environment first");
   const tl = byId[2].result.tools;
-  ok(tl.map((t) => t.name).join() === "ifs_env_status,ifs_env_setup,ifs_env_login,ifs_env_get,ifs_env_sql,ifs_env_describe,ifs_env_events,ifs_env_custom_fields," +
+  ok(tl.map((t) => t.name).join() === "ifs_env_status,ifs_env_setup,ifs_env_login,ifs_env_check,ifs_env_get,ifs_env_sql,ifs_env_export_csv,ifs_env_describe,ifs_env_navigator,ifs_env_events,ifs_env_custom_fields," +
     "ifs_env_create_event,ifs_env_set_action,ifs_env_create_custom_field,ifs_env_quick_report,ifs_env_lobby", "tools/list: only this server's tools", tl.map((t) => t.name).join());
-  ok(tl.filter((t) => t.annotations.readOnlyHint === false).map((t) => t.name).join() === "ifs_env_create_event,ifs_env_set_action,ifs_env_create_custom_field,ifs_env_quick_report,ifs_env_lobby", "the five writes are marked as writes");
-  ok(tl.filter((t) => t.annotations.readOnlyHint === false).every((t) => t.inputSchema.properties.apply), "every write takes apply");
-  ok(tl.filter((t) => t.annotations.destructiveHint === true).map((t) => t.name).join() === "ifs_env_lobby", "only the lobby tool (which can remove) is destructive");
+  const ifsWrites = tl.filter((t) => t.annotations.readOnlyHint === false && t.name !== "ifs_env_export_csv");
+  ok(ifsWrites.map((t) => t.name).join() === "ifs_env_create_event,ifs_env_set_action,ifs_env_create_custom_field,ifs_env_quick_report,ifs_env_lobby", "the five writes to IFS are marked as writes");
+  ok(ifsWrites.every((t) => t.inputSchema.properties.apply), "every write to IFS takes apply");
+  const exp = tl.find((t) => t.name === "ifs_env_export_csv");
+  ok(exp && exp.annotations.readOnlyHint === false && exp.annotations.destructiveHint === true && exp.inputSchema.required.join() === "sql,csv_file", "the CSV export is marked as writing (a file on this PC, which overwrite can replace)", JSON.stringify(exp && exp.annotations));
+  ok(tl.filter((t) => t.annotations.destructiveHint === true).map((t) => t.name).join() === "ifs_env_export_csv,ifs_env_lobby", "only the export and the lobby tool (which can remove) are destructive");
+  ok(tl.find((t) => t.name === "ifs_env_navigator").annotations.readOnlyHint === true, "the navigator search is read-only");
+  // the packages: Claude Desktop's manifest and the Claude Code plugin say what the server is
+  const pkg = JSON.parse(fs.readFileSync(path.join(HOME, "package.json"), "utf8"));
+  const man = JSON.parse(fs.readFileSync(path.join(HOME, "manifest.json"), "utf8"));
+  const plug = JSON.parse(fs.readFileSync(path.join(HOME, ".claude-plugin", "plugin.json"), "utf8"));
+  const market = JSON.parse(fs.readFileSync(path.join(HOME, ".claude-plugin", "marketplace.json"), "utf8"));
+  ok(byId[1].result.serverInfo.version === pkg.version && man.version === pkg.version && plug.version === pkg.version, "one version everywhere: server, package.json, manifest.json, plugin.json", [byId[1].result.serverInfo.version, pkg.version, man.version, plug.version].join(" "));
+  ok(man.tools.map((x) => x.name).join() === tl.map((x) => x.name).join(), "manifest.json lists the server's tools, in order", man.tools.map((x) => x.name).join());
+  ok(man.server.entry_point === "server.js" && man.server.mcp_config.args.join() === "${__dirname}/server.js" && man.server.mcp_config.env.IFS_ENVIRONMENTS === "${user_config.environments}" && man.user_config.environments.required === true, "manifest.json starts server.js with the environments setting");
+  ok(plug.mcpServers["ifs-cloud"].args.join() === "${CLAUDE_PLUGIN_ROOT}/server.js" && market.plugins[0].name === plug.name && market.plugins[0].source === "./", "the plugin starts server.js, and the marketplace offers it");
   ok(tl.every((t) => t.inputSchema && t.inputSchema.type === "object" && t.description && t.inputSchema.properties.env !== undefined || t.name === "ifs_env_status"), "every tool has a schema, a description and env");
   ok(tl.every((t) => !/ifs_entity|ifs_projection|ifs_method/.test(t.description)), "no tool points at the source tools this server lacks");
   has(byId[3].result.content[0].text, "LIVE  LIVE: acme.ifs.cloud is PRODUCTION", "status over stdio shows the PROD refusal");
