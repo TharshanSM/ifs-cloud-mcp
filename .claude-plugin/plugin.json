@@ -1,7 +1,7 @@
 {
   "name": "ifs-cloud-mcp",
   "description": "IFS Cloud consultant tools: custom events, custom fields, Quick Reports, lobby pages, screen search and read-only queries, as you, never in production.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "author": {
     "name": "TharshanSM",
     "url": "https://github.com/TharshanSM"
@@ -9,11 +9,11 @@
   "homepage": "https://github.com/TharshanSM/ifs-cloud-mcp",
   "repository": "https://github.com/TharshanSM/ifs-cloud-mcp",
   "license": "MIT",
-  "keywords": ["ifs", "ifs-cloud", "erp", "mcp"],
-  "mcpServers": {
-    "ifs-cloud": {
-      "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/server.js"]
-    }
-  }
+  "keywords": [
+    "ifs",
+    "ifs-cloud",
+    "erp",
+    "mcp"
+  ],
+  "mcpServers": "./.mcp.json"
 }

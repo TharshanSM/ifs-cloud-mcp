@@ -92,7 +92,9 @@ environment can also be marked **read-only**: there, every write stays a dry
 run even if you say *apply* — good for UAT, or for colleagues who only ask
 questions.
 
-#### A. Claude Desktop — one click
+#### A. Claude Desktop
+
+**If your Claude Desktop has Settings > Extensions** — one click:
 
 1. Download `ifs-cloud-mcp-<version>.mcpb` from the
    [latest release](https://github.com/TharshanSM/ifs-cloud-mcp/releases/latest).
@@ -104,6 +106,50 @@ questions.
    else to install.
 
 To update, install the newer `.mcpb` the same way; your settings stay.
+
+**If it has a Plugins page instead (newer versions)** — add the server to
+Claude Desktop's own configuration:
+
+1. Node.js 20 or later (`node --version`; on Windows
+   `winget install OpenJS.NodeJS.LTS`, on a Mac `brew install node`).
+2. Get the code into a folder that stays:
+
+   ```
+   git clone https://github.com/TharshanSM/ifs-cloud-mcp.git C:/Tools/ifs-cloud-mcp
+   ```
+
+3. Name your environments in `.ifs-cloud-mcp\config.json` in your home folder
+   (`C:\Users\<you>\.ifs-cloud-mcp\config.json`; on a Mac
+   `~/.ifs-cloud-mcp/config.json`):
+
+   ```json
+   { "environments": { "CFG": { "host": "acme-cfg.ifs.cloud" } } }
+   ```
+
+4. Quit Claude Desktop completely: right-click its icon in the system tray
+   and choose **Quit**. Closing the window leaves it running, and it can write
+   its configuration back over your change.
+5. Open `%APPDATA%\Claude\claude_desktop_config.json` (on a Mac
+   `~/Library/Application Support/Claude/claude_desktop_config.json`) and add
+   an `mcpServers` section to what is already there:
+
+   ```json
+   "mcpServers": {
+     "ifs-cloud": {
+       "command": "node",
+       "args": ["C:/Tools/ifs-cloud-mcp/server.js"]
+     }
+   }
+   ```
+
+   If Claude Desktop cannot find `node`, give its full path (`where node`
+   shows it).
+6. Open Claude Desktop and start a new chat. *"Which IFS environments can you
+   reach?"* now runs `ifs_env_status`:
+
+   ![Claude Desktop answering through the tools](docs/images/08-desktop-chat.png)
+
+To update: `git pull` in that folder, then quit and reopen Claude Desktop.
 
 #### B. Claude Code — as a plugin
 
@@ -539,8 +585,11 @@ stores nothing: the sign-in lives in memory, and there are no logs on disk.
   `NEEDS` doesn't list, so the check can't miss one.
 - `node scripts/pack-mcpb.js` builds the Claude Desktop extension
   (`dist/ifs-cloud-mcp-<version>.mcpb`) from `manifest.json`; the Claude Code
-  plugin is `.claude-plugin/`. Pushing a tag `v<version>` publishes a
-  release with the `.mcpb` (`.github/workflows/release.yml`).
+  plugin is `.claude-plugin/`, its server in `.mcp.json` (plugin uploads accept
+  `mcpServers` only as a file path). Claude Code opened on this folder offers
+  that file as a project server: decline it, it is the plugin's. Pushing a
+  tag `v<version>` publishes a release with the `.mcpb`
+  (`.github/workflows/release.yml`).
 - Every push and pull request runs the tests on Windows and Linux
   (`.github/workflows/ci.yml`). How to contribute: [CONTRIBUTING.md](CONTRIBUTING.md);
   reporting a vulnerability: [SECURITY.md](SECURITY.md).

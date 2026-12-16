@@ -113,7 +113,9 @@ require("./live")(ok, has, lacks).then(() => mcp([
   ok(byId[1].result.serverInfo.version === pkg.version && man.version === pkg.version && plug.version === pkg.version, "one version everywhere: server, package.json, manifest.json, plugin.json", [byId[1].result.serverInfo.version, pkg.version, man.version, plug.version].join(" "));
   ok(man.tools.map((x) => x.name).join() === tl.map((x) => x.name).join(), "manifest.json lists the server's tools, in order", man.tools.map((x) => x.name).join());
   ok(man.server.entry_point === "server.js" && man.server.mcp_config.args.join() === "${__dirname}/server.js" && man.server.mcp_config.env.IFS_ENVIRONMENTS === "${user_config.environments}" && man.user_config.environments.required === true, "manifest.json starts server.js with the environments setting");
-  ok(plug.mcpServers["ifs-cloud"].args.join() === "${CLAUDE_PLUGIN_ROOT}/server.js" && market.plugins[0].name === plug.name && market.plugins[0].source === "./", "the plugin starts server.js, and the marketplace offers it");
+  // a path, not the servers themselves: plugin uploads accept only that form
+  const plugServers = typeof plug.mcpServers === "string" ? JSON.parse(fs.readFileSync(path.join(HOME, plug.mcpServers), "utf8")).mcpServers : null;
+  ok(plugServers && plugServers["ifs-cloud"].args.join() === "${CLAUDE_PLUGIN_ROOT}/server.js" && market.plugins[0].name === plug.name && market.plugins[0].source === "./", "the plugin names its server file (.mcp.json), which starts server.js, and the marketplace offers it", JSON.stringify(plug.mcpServers));
   ok(tl.every((t) => t.inputSchema && t.inputSchema.type === "object" && t.description && t.inputSchema.properties.env !== undefined || t.name === "ifs_env_status"), "every tool has a schema, a description and env");
   ok(tl.every((t) => !/ifs_entity|ifs_projection|ifs_method/.test(t.description)), "no tool points at the source tools this server lacks");
   has(byId[3].result.content[0].text, "LIVE  LIVE: acme.ifs.cloud is PRODUCTION", "status over stdio shows the PROD refusal");
