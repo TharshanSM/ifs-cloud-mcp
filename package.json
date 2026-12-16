@@ -1,0 +1,29 @@
+{
+  "name": "ifs-cloud-mcp",
+  "version": "0.1.0",
+  "description": "MCP server for IFS Cloud: custom events, custom fields, Quick Reports, lobby pages and read-only queries, as the signed-in user, never in production.",
+  "private": true,
+  "main": "server.js",
+  "bin": {
+    "ifs-cloud-mcp": "server.js"
+  },
+  "scripts": {
+    "test": "node test/run.js",
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "mcp",
+    "ifs",
+    "ifs-cloud",
+    "erp",
+    "claude"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TharshanSM/ifs-cloud-mcp.git"
+  }
+}

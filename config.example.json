@@ -1,0 +1,6 @@
+{
+  "environments": {
+    "CFG": { "host": "<customer>-cfg.ifs.cloud" },
+    "UAT": { "host": "<customer>-uat.ifs.cloud" }
+  }
+}
