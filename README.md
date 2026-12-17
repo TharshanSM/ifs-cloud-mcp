@@ -108,7 +108,9 @@ questions.
 To update, install the newer `.mcpb` the same way; your settings stay.
 
 **If it has a Plugins page instead (newer versions)** — add the server to
-Claude Desktop's own configuration:
+Claude Desktop's own configuration. Don't upload it on the Plugins page: a
+plugin uploaded there is installed for Claude Code, not for Claude Desktop's
+chats (for Claude Code, use B).
 
 1. Node.js 20 or later (`node --version`; on Windows
    `winget install OpenJS.NodeJS.LTS`, on a Mac `brew install node`).
@@ -547,7 +549,10 @@ Releases reported to work, as they come in:
 | *… is PRODUCTION* | By design. Use a CFG, UAT, DEV or other non-production environment. |
 | *Insufficient privileges* or 403 | Your IFS user lacks that permission; the same action in IFS would fail too. |
 | *No IFS environments are configured* | Step 2: the environments setting (or `config.json`). |
-| Claude doesn't list the `ifs_env_` tools | Start a new session after step 2; in Claude Code, `claude mcp list` shows whether `ifs-cloud` is connected. |
+| Claude Code doesn't list the `ifs_env_` tools | Start a new session after step 2; `claude mcp list` shows whether `ifs-cloud` is connected. |
+| Claude Desktop doesn't list the `ifs_env_` tools, or says it can't connect | Quit it from the system tray (closing the window leaves it running), open it again and start a new chat. If that doesn't help, open `claude_desktop_config.json` again: your `mcpServers` section must still be there (Claude Desktop can write the file back if it was running while you edited it), and the file must still be valid JSON — a missing comma or bracket breaks it (VS Code underlines it). |
+| The server doesn't start (`node` not found) | Give Node's full path as `command` (`where node` on Windows, `which node` on a Mac). To try the server on its own, run `node C:/Tools/ifs-cloud-mcp/server.js` in a terminal: it starts and waits without a word (Ctrl+C stops it); an error in `config.json` is printed. `node test/run.js` in the folder runs every test on your PC. |
+| A plugin uploaded on Claude Desktop's Plugins page never answers in chats | That page installs plugins for Claude Code. Remove it there, and use the configuration steps in 2A. |
 
 ## Privacy
 

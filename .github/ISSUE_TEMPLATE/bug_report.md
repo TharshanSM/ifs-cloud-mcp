@@ -15,7 +15,7 @@ host and made-up values for data.
 
 **What the check says** (ask the assistant to "check" the environment, and paste the lines its answer ends with, if any):
 
-**How you run it** (Claude Desktop extension / Claude Code plugin / Claude Code or another client with server.js):
+**How you run it** (Claude Desktop extension (.mcpb) / Claude Desktop with claude_desktop_config.json / Claude Code plugin / Claude Code or another client with server.js), with your Node.js version (`node --version`):
 
 **What you asked, and which tool ran** (e.g. ifs_env_describe with name CustomerOrder):
 
