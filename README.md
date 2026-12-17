@@ -591,11 +591,12 @@ DEV, each read back as gone. Taking an item out of its configuration package
 first, removing a published field, and publishing are not yet proven through
 the tool.
 
-New in 0.3.0 and not yet proven on a real environment: the admin group (ACPs,
-workflows, permissions, page configurations) is tested against the stub, and
-its calls are not yet run through `ifs_env_check` on a real one; the source
-group is tested against made-up source files; reading production
-(`allow_prod`) is tested against the stub; `node setup.js` is tested on
+The admin group (ACPs, workflows, permissions, page configurations) is
+checked on a 25R1 DEV: `ifs_env_check` finds every call it makes there, and
+each of its tools has read that environment; its grants and revokes are
+tested against the stub only. New in 0.3.0 and not yet proven on a real
+environment: the source group is tested against made-up source files,
+reading production (`allow_prod`) against the stub, and `node setup.js` on
 made-up files.
 
 ### Releases

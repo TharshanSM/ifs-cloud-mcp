@@ -4,7 +4,7 @@ Every release, newest first: what you can do now that you couldn't before,
 what changed, and what was fixed. To update, see the README's
 [Updating](README.md#updating).
 
-## 0.3.0 — not released yet
+## 0.3.0 — 2026-12-17
 
 **Added**
 
