@@ -1,0 +1,45 @@
+--------------------------------------------------------------------------------------
+-- Date        Sign    History
+--------------------------------------------------------------------------------------
+projection WidgetOrderHandling;
+component WIDGET;
+layer Core;
+description "Enter and release widget orders";
+category Users;
+
+--------------------------------- FRAGMENTS ---------------------------------
+include fragment WidgetLovSelector;
+@DynamicComponentDependency PROJ
+include fragment WidgetProjectSelector;
+
+----------------------------- MAIN ENTRY POINTS -----------------------------
+entityset WidgetOrderSet for WidgetOrder {
+   context Company(Company);
+}
+
+------------------------------ ENTITY DETAILS -------------------------------
+@Override
+entity WidgetOrder {
+   attribute Qty Number;
+   reference CustomerIdRef(CustomerId) to WidgetCustomer(CustomerId);
+   action Recalc {
+      parameter Qty Number;
+   }
+}
+
+---------------------------------- ACTIONS ----------------------------------
+action ReleaseAll Text {
+   initialcheck none;
+   ludependencies = WidgetOrder;
+   parameter Site Text;
+   parameter Priority Enumeration(WidgetPriority);
+}
+
+--------------------------------- FUNCTIONS ---------------------------------
+function CustomerFilter List<Entity(WidgetCustomer)> {
+   parameter Name Text;
+   where = "name LIKE :Name || '{%'
+            AND 1 = 1";
+}
+
+function NotABlock Text;

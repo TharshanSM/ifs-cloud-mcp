@@ -1,0 +1,85 @@
+client WidgetOrder;
+component WIDGET;
+layer Core;
+projection WidgetOrderHandling;
+include fragment WidgetLovSelector;
+
+----------------------------- NAVIGATOR ENTRIES -----------------------------
+navigator {
+   entry WidgetOrderNavEntry parent WidgetNavigator.Orders at index 100 {
+      label = "Widget Orders";
+      page Form;
+   }
+}
+
+-------------------------------- MAIN PAGES ---------------------------------
+page Form using WidgetOrderSet {
+   label = "Widget Order";
+   selector WidgetOrderSelector;
+   group WidgetOrderGroup;
+   list WidgetOrderLineList(OrderLinesArray) bind WidgetOrderSelector;
+   command ReleaseCommand;
+   command SetReleased;
+}
+
+--------------------------------- COMMANDS ----------------------------------
+command ReleaseCommand for WidgetOrder {
+   label = "Release";
+   enabled = [Objstate = "Planned"];
+   // a comment with a brace {
+   execute {
+      call Recalc(Qty);
+      assistant WidgetReleaseAssistant(OrderNo) {
+         when OK {
+            exit;
+         }
+      }
+   }
+}
+
+--------------------------------- SELECTORS ---------------------------------
+selector WidgetOrderSelector for WidgetOrder {
+   label = "${OrderNo} - ${CustomerId}";
+   static OrderNo;
+   static CustomerId;
+}
+
+---------------------------------- GROUPS -----------------------------------
+group WidgetOrderGroup for WidgetOrder {
+   label = "General";
+   field OrderNo;
+   lov CustomerIdRef with ReferenceWidgetCustomerSelector {
+      description = CustomerIdRef.Name;
+   }
+   field CustomerIdRef.Name;
+   field Priority;
+}
+
+----------------------------------- LISTS -----------------------------------
+list WidgetOrderLineList for WidgetOrder {
+   label = "Lines {not a brace} \"quoted\"
+   on two lines";
+   field OrderNo;
+   measure Qty(Priority);
+   badge Objstate;
+   /* field Removed;
+      { */
+   command ReleaseCommand;
+}
+
+-------------------------------- ASSISTANTS ---------------------------------
+assistant WidgetReleaseAssistant using WidgetOrderSet {
+   label = "Release Widget Orders";
+   steps {
+      step {
+         group WidgetOrderGroup;
+      }
+      final step {
+      }
+   }
+   finish command {
+      execute {
+         call ReleaseAll(OrderNo, Priority);
+      }
+   }
+}

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ENTITY xmlns="urn:ifsworld-com:schemas:entity_entity">
+   <NAME>WidgetOrder</NAME>
+   <COMPONENT>WIDGET</COMPONENT>
+   <LAYER>Cust</LAYER>
+   <ATTRIBUTES>
+      <ATTRIBUTE>
+         <NAME>CExtraRef</NAME>
+         <IS_PUBLIC>1</IS_PUBLIC>
+         <IS_UPDATE_ALLOWED>1</IS_UPDATE_ALLOWED>
+         <DATATYPE>TEXT</DATATYPE>
+         <LENGTH>20</LENGTH>
+      </ATTRIBUTE>
+   </ATTRIBUTES>
+</ENTITY>

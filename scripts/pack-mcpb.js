@@ -20,6 +20,8 @@ if (manifest.version !== pkg.version) {
 
 const FILES = ["manifest.json", "server.js", "package.json", "LICENSE", "README.md"]
   .concat(fs.readdirSync(path.join(HOME, "lib")).filter((f) => f.endsWith(".js")).map((f) => "lib/" + f))
+  .concat(fs.readdirSync(path.join(HOME, "lib", "source")).filter((f) => f.endsWith(".js")).map((f) => "lib/source/" + f))
+  .concat(["scripts/build-index.js"])
   .sort();
 
 const CRC = new Int32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c; });
@@ -86,9 +88,13 @@ function zip(entries) {
   return Buffer.concat(locals.concat([cd, end]));
 }
 
-const entries = FILES.map((name) => ({ name, data: fs.readFileSync(path.join(HOME, name)) }));
-const out = path.join(HOME, "dist", pkg.name + "-" + pkg.version + ".mcpb");
-fs.mkdirSync(path.dirname(out), { recursive: true });
-fs.writeFileSync(out, zip(entries));
-console.log(out + " - " + entries.length + " files: " + FILES.join(", "));
+// test/run.js reads FILES (every module server.js loads must be in it).
+if (require.main === module) {
+  const entries = FILES.map((name) => ({ name, data: fs.readFileSync(path.join(HOME, name)) }));
+  const out = path.join(HOME, "dist", pkg.name + "-" + pkg.version + ".mcpb");
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, zip(entries));
+  console.log(out + " - " + entries.length + " files: " + FILES.join(", "));
+}
+module.exports = { FILES };
 

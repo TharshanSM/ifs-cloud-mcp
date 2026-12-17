@@ -2,9 +2,9 @@
   "manifest_version": "0.3",
   "name": "ifs-cloud-mcp",
   "display_name": "ifs-cloud-mcp (IFS Cloud consultant tools)",
-  "version": "0.2.2",
-  "description": "Custom events, custom fields, Quick Reports, lobby pages, screen search and read-only queries in IFS Cloud, as you, never in production.",
-  "long_description": "An MCP server for IFS Cloud technical consultants. Claude works in your IFS Cloud environments as you - with your own sign-in and permissions - and never in production.\n\n- **Answer functional questions**: look up any LU, view or table in IFS's own data dictionary, find a screen and its menu path, run read-only SQL, export rows to CSV.\n- **Build configuration**: custom events with Execute Online SQL actions, custom fields, Quick Reports and lobby pages.\n- **Every change is a dry run first**: you see each call it would make; nothing is written until you say so. Mark an environment read-only and nothing is written there at all.\n\nSetup: one IAM client per environment (see the README), then enter your environments' host names in the settings below.\n\nNot affiliated with or endorsed by IFS.",
+  "version": "0.3.0",
+  "description": "Custom events, custom fields, Quick Reports, lobby pages, screen search and read-only queries in IFS Cloud, as you. It never changes production.",
+  "long_description": "An MCP server for IFS Cloud technical consultants. Claude works in your IFS Cloud environments as you - with your own sign-in and permissions - and never changes production (it reads production only if you allow it).\n\n- **Answer functional questions**: look up any LU, view or table in IFS's own data dictionary, find a screen and its menu path, run read-only SQL, export rows to CSV.\n- **Build configuration**: custom events with Execute Online SQL actions, custom fields, Quick Reports and lobby pages.\n- **More, when you want it**: configuration packages, workflows, permissions and page configurations (the Tool groups setting), and exact lookups in your own IFS source checkout (see the README).\n- **Every change is a dry run first**: you see each call it would make; nothing is written until you say so. Mark an environment read-only and nothing is written there at all.\n\nSetup: one IAM client per environment (see the README), then enter your environments' host names in the settings below.\n\nNot affiliated with or endorsed by IFS.",
   "author": {
     "name": "TharshanSM",
     "url": "https://github.com/TharshanSM"
@@ -26,7 +26,9 @@
       "args": ["${__dirname}/server.js"],
       "env": {
         "IFS_ENVIRONMENTS": "${user_config.environments}",
-        "IFS_READ_ONLY": "${user_config.read_only}"
+        "IFS_READ_ONLY": "${user_config.read_only}",
+        "IFS_ALLOW_PROD": "${user_config.allow_prod}",
+        "IFS_TOOLS": "${user_config.tools}"
       }
     }
   },
@@ -34,13 +36,27 @@
     "environments": {
       "type": "string",
       "title": "IFS environments",
-      "description": "Host names, comma-separated, e.g. acme-cfg.ifs.cloud, acme-uat.ifs.cloud. Each is named by its suffix (-cfg is CFG, -uat is UAT). Production hosts (a bare acme.ifs.cloud) are refused. Each needs the IAM client from the README's step 1.",
+      "description": "Host names, comma-separated, e.g. acme-cfg.ifs.cloud, acme-uat.ifs.cloud. Each is named by its suffix (-cfg is CFG, -uat is UAT). Production hosts (a bare acme.ifs.cloud, named PROD) are refused unless named under Production environments to read. Each needs the IAM client from the README's step 1.",
       "required": true
     },
     "read_only": {
       "type": "string",
       "title": "Read-only environments (optional)",
       "description": "Names whose writes always stay dry runs, comma-separated, e.g. UAT - or * for every environment.",
+      "required": false,
+      "default": ""
+    },
+    "allow_prod": {
+      "type": "string",
+      "title": "Production environments to read (optional)",
+      "description": "Names of production environments that may be read, comma-separated - e.g. PROD for acme.ifs.cloud. Only reads run there (queries run through a Quick Report of your own, saved there once); nothing that changes IFS. What is read goes to the AI model: get the customer's agreement first.",
+      "required": false,
+      "default": ""
+    },
+    "tools": {
+      "type": "string",
+      "title": "Tool groups (optional)",
+      "description": "Which tools to offer, comma-separated: live (the default), admin (configuration packages, workflows, permissions, page configurations), source (needs an IFS source checkout - see the README), or all.",
       "required": false,
       "default": ""
     }

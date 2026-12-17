@@ -1,0 +1,13 @@
+-------------------- COMMON COLUMN DEFINITIONS ------------------------------
+
+COLUMN Order_No IS
+   Flags      = 'K---L'
+   Datatype   = 'STRING(12)';
+
+-------------------- PUBLIC VIEW DEFINITIONS --------------------------------
+
+@RmcomAccessCheck WidgetOrder(order_no)
+VIEW Widget_Order_Lov IS
+   Prompt = 'Widget Order'
+SELECT order_no, Widget_Order_API.Get_Total(order_no) total
+FROM   widget_order_tab;

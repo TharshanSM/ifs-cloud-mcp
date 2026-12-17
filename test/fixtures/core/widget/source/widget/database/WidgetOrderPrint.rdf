@@ -1,0 +1,65 @@
+-----------------------------------------------------------------------------
+--
+--  Logical unit: WidgetOrder
+--
+--  Purpose: made-up test report. &METHOD in a comment is not a method.
+--
+-----------------------------------------------------------------------------
+
+DEFINE MODULE        = WIDGET
+DEFINE LU            = WidgetOrder
+DEFINE PKG           = WIDGET_ORDER_PRINT_RPI
+
+DEFINE REPTAB        = WIDGET_INFO_RPT
+DEFINE VIEW          = WIDGET_ORDER_PRINT_REP
+DEFINE METHOD        = Report_Print
+DEFINE REPORTNAME    = "'Report_Print'"
+
+PROMPT Creating &PKG specification
+
+CREATE OR REPLACE PACKAGE &PKG IS
+
+module_  CONSTANT VARCHAR2(6) := '&MODULE';
+
+PROCEDURE &METHOD (
+   report_attr_    IN VARCHAR2,
+   parameter_attr_ IN VARCHAR2 );
+
+END &PKG;
+/
+
+CREATE OR REPLACE VIEW &VIEW AS
+SELECT RESULT_KEY, ROW_NO, PARENT_ROW_NO
+FROM   &REPTAB t
+WITH   read only;
+
+BEGIN
+   Report_SYS.Define_Report_ ( '&VIEW', '&MODULE', '&LU', 'Widget Order Print', '&REPTAB', '&PKG..&METHOD', 0, NULL, NULL, NULL, 'PLSQL1.2', 'TRUE', 'Widgets', 'Order');
+   Report_SYS.Define_Report_Text_('&VIEW', 'TITLE', 'Widget Order');
+   Report_Lu_Definition_API.Enable_Custom_Fields_for_Lu('&VIEW', 'WidgetOrder', 'WIDGET_ORDER_PRINT_REP');
+   Report_Lu_Definition_API.Enable_Custom_Fields_for_Lu('&VIEW', 'WidgetOrderLine', 'WIDGET_ORDER_PRINT_REP/ORDER_LINES/ORDER_LINE');
+END;
+/
+
+CREATE OR REPLACE PACKAGE BODY &PKG IS
+
+FUNCTION Line_Text___ (
+   order_no_ IN VARCHAR2 ) RETURN VARCHAR2
+IS
+BEGIN
+   RETURN order_no_;
+END Line_Text___;
+
+
+PROCEDURE &METHOD (
+   report_attr_    IN VARCHAR2,
+   parameter_attr_ IN VARCHAR2 )
+IS
+   order_no_ VARCHAR2(12);
+BEGIN
+   order_no_ := Client_SYS.Get_Item_Value('ORDER_NO', parameter_attr_);
+   Widget_Help_SYS.Add_Line(order_no_, &PKG..Line_Text___(order_no_));
+END &METHOD;
+
+END &PKG;
+/

@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?report  module="WIDGET" package="WIDGET_ORDER_PRINT_REP" ?>
+<xs:schema
+   targetNamespace="urn:ifsworld-com:widget_order_print_rep"
+   xmlns:xs="http://www.w3.org/2001/XMLSchema"
+   xmlns="urn:ifsworld-com:widget_order_print_rep"
+   elementFormDefault="qualified">
+   <xs:element name="WIDGET_ORDER_PRINT_REP_REQUEST">
+      <xs:complexType>
+         <xs:all>
+            <xs:element name="WIDGET_ORDER_PRINT_REP_DATA_ASSEMBLY_PARAMETERS">
+               <xs:complexType>
+                  <xs:all>
+                     <xs:element name="ORDER_NO"/>
+                     <xs:element name="PRINT_FLAG"/>
+                  </xs:all>
+               </xs:complexType>
+            </xs:element>
+            <xs:element name="WIDGET_ORDER_PRINT_REP_TRANSLATIONS">
+               <xs:complexType>
+                  <xs:all>
+                     <xs:element name="REPORT_TEXTS">
+                        <xs:complexType>
+                           <xs:all>
+                              <xs:element name="TITLE"/>
+                           </xs:all>
+                        </xs:complexType>
+                     </xs:element>
+                  </xs:all>
+               </xs:complexType>
+            </xs:element>
+            <xs:element name="WIDGET_ORDER_PRINT_REP">
+               <xs:complexType>
+                  <xs:all>
+                     <xs:element name="ORDER_NO"/>
+                     <xs:element name="PRINT_DATE"/>
+                     <xs:element name="PAGE_4_REF"/>
+                     <xs:element name="ORDER_LINES">
+                        <xs:complexType>
+                           <xs:sequence>
+                              <xs:element name="ORDER_LINE">
+                                 <xs:complexType>
+                                    <xs:all>
+                                       <xs:element name="LINE_NO"/>
+                                       <xs:element name="QTY"/>
+                                       <xs:element name="ERP_NO_TEXT"/>
+                                       <xs:element name="TXTNOTE"/>
+                                       <xs:element name="LINE_TEXTS">
+                                          <xs:complexType>
+                                             <xs:sequence>
+                                                <xs:element name="LINE_TEXT">
+                                                   <xs:complexType>
+                                                      <xs:all>
+                                                         <xs:element name="TEXT_LINE"/>
+                                                      </xs:all>
+                                                   </xs:complexType>
+                                                </xs:element>
+                                             </xs:sequence>
+                                          </xs:complexType>
+                                       </xs:element>
+                                       <xs:element name="NOTE">
+                                          <xs:complexType>
+                                             <xs:all>
+                                                <xs:element name="NOTE_TEXT"/>
+                                             </xs:all>
+                                          </xs:complexType>
+                                       </xs:element>
+                                    </xs:all>
+                                 </xs:complexType>
+                              </xs:element>
+                           </xs:sequence>
+                        </xs:complexType>
+                     </xs:element>
+                  </xs:all>
+               </xs:complexType>
+            </xs:element>
+         </xs:all>
+      </xs:complexType>
+   </xs:element>
+</xs:schema>

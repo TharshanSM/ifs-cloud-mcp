@@ -1,0 +1,21 @@
+fragment WidgetLovSelector;
+component WIDGET;
+layer Core;
+description "Widget order LOV";
+
+----------------------------- CLIENT FRAGMENTS ------------------------------
+command DoSomething {
+   execute {
+      call Recalc(1);
+   }
+}
+
+--------------------------- PROJECTION FRAGMENTS ----------------------------
+query WidgetLov {
+   from = "widget_order_lov";
+   attribute OrderNo Text;
+}
+
+function WidgetSearch Text {
+   parameter Q Text;
+}

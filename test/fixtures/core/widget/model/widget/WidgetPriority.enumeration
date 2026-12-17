@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ENUMERATION xmlns="urn:ifsworld-com:schemas:enumeration_enumeration">
+   <NAME>WidgetPriority</NAME>
+   <COMPONENT>WIDGET</COMPONENT>
+   <VALUES>
+      <VALUE>
+         <CODE_GENERATION_PROPERTIES>
+            <CODE_GENERATION_PROPERTIES>
+               <DB_VALUE>H</DB_VALUE>
+               <CLIENT_VALUE>High &amp; urgent</CLIENT_VALUE>
+            </CODE_GENERATION_PROPERTIES>
+         </CODE_GENERATION_PROPERTIES>
+         <NAME>High</NAME>
+      </VALUE>
+      <VALUE>
+         <NAME>Low</NAME>
+      </VALUE>
+   </VALUES>
+</ENUMERATION>

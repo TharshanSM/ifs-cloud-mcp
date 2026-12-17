@@ -12,8 +12,9 @@ Leave out customer, person and host names, and real data, here too.
 Anything that lets this server do more than the signed-in user asked for, or
 reach further than it says, for example:
 
-- a call reaching a production host, or any host other than the configured
-  environment's own;
+- a call reaching a production host the user did not allow, anything but a
+  read (or the user's scratch Quick Report's saves) reaching one they did,
+  or a call reaching any host other than the configured environment's own;
 - a write happening without `apply: true`, or on an environment marked
   read-only;
 - SQL other than a single `SELECT` or `WITH` getting through `ifs_env_sql` or
@@ -29,7 +30,8 @@ reach further than it says, for example:
   with PKCE, no client secret), and can do only what that user can do in IFS.
 - Tokens live in the server's memory only; nothing is written to disk except
   a CSV file the user names.
-- Production hosts are refused before anything is sent.
+- Production hosts are refused before anything is sent, unless the user
+  allows one - and then only reads reach it.
 - Every write is a dry run unless `apply` is true; a read-only environment
   never writes.
 - No npm packages: only Node's own modules run.

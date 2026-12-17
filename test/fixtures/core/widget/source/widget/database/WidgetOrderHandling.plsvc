@@ -1,0 +1,12 @@
+-----------------------------------------------------------------------------
+--  Logical unit: WidgetOrderHandling
+-----------------------------------------------------------------------------
+
+FUNCTION Release_All___ (
+   site_     IN VARCHAR2,
+   priority_ IN VARCHAR2 ) RETURN VARCHAR2
+IS
+BEGIN
+   Widget_Help_SYS.Add_Line(site_, priority_);
+   RETURN 'OK';
+END Release_All___;

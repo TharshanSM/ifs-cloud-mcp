@@ -1,0 +1,9 @@
+client WidgetOrder;
+component WIDGET;
+layer Cust;
+projection WidgetOrderHandling;
+
+@Override
+group WidgetOrderGroup for WidgetOrder {
+   field CExtraRef;
+}

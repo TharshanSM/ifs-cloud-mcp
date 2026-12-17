@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<UTILITY xmlns="urn:ifsworld-com:schemas:utility_utility">
+   <CODE_GENERATION_PROPERTIES>
+      <CODE_GENERATION_PROPERTIES>
+         <DB_PACKAGE_NAME>WIDGET_HELP_SYS</DB_PACKAGE_NAME>
+      </CODE_GENERATION_PROPERTIES>
+   </CODE_GENERATION_PROPERTIES>
+   <NAME>WidgetHelp</NAME>
+   <COMPONENT>WIDGET</COMPONENT>
+</UTILITY>

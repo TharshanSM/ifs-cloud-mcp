@@ -4,9 +4,13 @@ An [MCP](https://modelcontextprotocol.io) server that lets an AI assistant
 (Claude Code, Claude Desktop or any MCP client) work in an IFS Cloud
 environment **as you**: answer functional questions from the data, and build
 the configuration consultants make every day — custom events, custom fields,
-Quick Reports and lobby pages.
+Quick Reports and lobby pages. Two optional groups add more: configuration
+packages, workflows, permissions and page configurations; and exact lookups
+in your own IFS source checkout.
 
-- **Never production.** A production host is refused before anything is sent.
+- **Production: off, or read only.** A production host is refused before
+  anything is sent — unless you allow it, and then it is only read: you can
+  ask about the live data, and nothing that changes IFS runs there.
 - **Every change is a dry run first.** You see each call it would make; nothing
   is written until you say so.
 - **Your own permissions.** It signs in through IFS's normal login in your
@@ -17,12 +21,15 @@ Quick Reports and lobby pages.
 > Not affiliated with or endorsed by IFS. IFS and IFS Cloud are trademarks of
 > their respective owner. Built against IFS Cloud 25R1 (25.1.x).
 
+**What's new:** every release's changes are in [CHANGELOG.md](CHANGELOG.md).
+
 **Contents:** [Getting started](#getting-started) ·
-[Optional: the IFS source](#optional-give-the-assistant-the-ifs-source) ·
+[Optional: the IFS source tools](#optional-the-ifs-source-tools) ·
+[More tools](#more-tools-groups-and-add-ons) ·
 [Everyday recipes](#everyday-recipes) · [Tools](#tools) ·
-[Limits](#what-it-does-not-do-yet) · [Safety](#safety) ·
+[Limits](#what-it-does-not-do-yet) · [Reading production](#reading-production) · [Safety](#safety) ·
 [Troubleshooting](#troubleshooting) · [Privacy](#privacy) ·
-[Development](#development) · [Licence](#licence)
+[Development](#development) · [What's new](CHANGELOG.md) · [Licence](#licence)
 
 ## Getting started
 
@@ -87,7 +94,8 @@ delete this client.
 
 Each way asks for your environments: their **host names**, each named by its
 suffix — `acme-cfg.ifs.cloud` is **CFG**, `acme-uat.ifs.cloud` is **UAT**,
-`acme-dev1.ifs.cloud` is **DEV1**. Production hosts are refused. An
+`acme-dev1.ifs.cloud` is **DEV1**. Production hosts are refused unless you
+allow them to be read (see [Reading production](#reading-production)). An
 environment can also be marked **read-only**: there, every write stays a dry
 run even if you say *apply* — good for UAT, or for colleagues who only ask
 questions.
@@ -108,19 +116,40 @@ questions.
 To update, install the newer `.mcpb` the same way; your settings stay.
 
 **If it has a Plugins page instead (newer versions)** — add the server to
-Claude Desktop's own configuration. Don't upload it on the Plugins page: a
-plugin uploaded there is installed for Claude Code, not for Claude Desktop's
-chats (for Claude Code, use B).
+Claude Desktop's own configuration; `setup.js` does it for you. Don't upload
+it on the Plugins page: a plugin uploaded there is installed for Claude Code,
+not for Claude Desktop's chats (for Claude Code, use B).
 
 1. Node.js 20 or later (`node --version`; on Windows
    `winget install OpenJS.NodeJS.LTS`, on a Mac `brew install node`).
-2. Get the code into a folder that stays:
+2. Download the code: on the
+   [repository page](https://github.com/TharshanSM/ifs-cloud-mcp), **Code >
+   Download ZIP**. Unzip it into a folder that stays, e.g.
+   `C:\Tools\ifs-cloud-mcp` — not Downloads: Claude Desktop runs the server
+   from there. (With git: `git clone https://github.com/TharshanSM/ifs-cloud-mcp.git C:/Tools/ifs-cloud-mcp`.)
+3. Quit Claude Desktop completely: right-click its icon in the system tray
+   and choose **Quit**. Closing the window leaves it running, and it can write
+   its configuration back over the change.
+4. Open a terminal in that folder (in File Explorer: open the folder, type
+   `cmd` in the address bar, press Enter) and run:
 
    ```
-   git clone https://github.com/TharshanSM/ifs-cloud-mcp.git C:/Tools/ifs-cloud-mcp
+   node setup.js
    ```
 
-3. Name your environments in `.ifs-cloud-mcp\config.json` in your home folder
+   It asks for your IFS host names, writes them to `.ifs-cloud-mcp\config.json`
+   in your home folder, and adds the server to Claude Desktop's configuration
+   — keeping everything else in both files, and a copy of each as it was. Run
+   it again any time to add an environment, or after moving the folder.
+5. Open Claude Desktop and start a new chat. *"Which IFS environments can you
+   reach?"* now runs `ifs_env_status`:
+
+   ![Claude Desktop answering through the tools](docs/images/08-desktop-chat.png)
+
+<details>
+<summary>Without setup.js: the two files by hand</summary>
+
+1. Name your environments in `.ifs-cloud-mcp\config.json` in your home folder
    (`C:\Users\<you>\.ifs-cloud-mcp\config.json`; on a Mac
    `~/.ifs-cloud-mcp/config.json`):
 
@@ -128,12 +157,9 @@ chats (for Claude Code, use B).
    { "environments": { "CFG": { "host": "acme-cfg.ifs.cloud" } } }
    ```
 
-4. Quit Claude Desktop completely: right-click its icon in the system tray
-   and choose **Quit**. Closing the window leaves it running, and it can write
-   its configuration back over your change.
-5. Open `%APPDATA%\Claude\claude_desktop_config.json` (on a Mac
-   `~/Library/Application Support/Claude/claude_desktop_config.json`) and add
-   an `mcpServers` section to what is already there:
+2. With Claude Desktop quit, open `%APPDATA%\Claude\claude_desktop_config.json`
+   (on a Mac `~/Library/Application Support/Claude/claude_desktop_config.json`)
+   and add an `mcpServers` section to what is already there, with your folder:
 
    ```json
    "mcpServers": {
@@ -146,12 +172,11 @@ chats (for Claude Code, use B).
 
    If Claude Desktop cannot find `node`, give its full path (`where node`
    shows it).
-6. Open Claude Desktop and start a new chat. *"Which IFS environments can you
-   reach?"* now runs `ifs_env_status`:
 
-   ![Claude Desktop answering through the tools](docs/images/08-desktop-chat.png)
+</details>
 
-To update: `git pull` in that folder, then quit and reopen Claude Desktop.
+To update: download the ZIP again and unzip it over the same folder (or
+`git pull` there), then quit and reopen Claude Desktop.
 
 #### B. Claude Code — as a plugin
 
@@ -218,6 +243,22 @@ Working for two customers whose hosts would both be CFG? Name them yourself:
 `ACME_CFG=acme-cfg.ifs.cloud,ZETA_CFG=zeta-cfg.ifs.cloud` (or two names in
 `config.json`).
 
+**Which browser the sign-in opens.** By default, your default browser. If you
+use IFS in another browser or another profile (Chrome opens a link in the
+profile you used last), say so in `config.json` with `browser` — at the top
+for every environment, or inside one environment for that one:
+
+```json
+{ "browser": ["C:/Program Files/Google/Chrome/Application/chrome.exe", "--profile-directory=Profile 1"],
+  "environments": { "CFG": { "host": "acme-cfg.ifs.cloud" } } }
+```
+
+The first item is the browser program, the others its arguments; the sign-in
+address is added last. Chrome's and Edge's `chrome://version` (`edge://version`)
+shows the profile's folder under *Profile Path* — its last part (`Default`,
+`Profile 1` …) is the `--profile-directory`. `"browser": "none"` opens nothing:
+Claude gives you the sign-in address at once, to open wherever you like.
+
 ### Step 3 — Your first session
 
 Start a new Claude session and type these one at a time:
@@ -232,8 +273,10 @@ Start a new Claude session and type these one at a time:
 2. **"Sign me in to CFG."** — your browser opens IFS's sign-in. Sign in as
    usual; the tab says you can close it, and Claude says
    *Signed in to CFG … as YOUR.USER*. The sign-in lasts for the session and
-   renews itself. If no browser window opens, Claude gives you the sign-in
-   link after 30 seconds: open it, sign in, then tell Claude you're done.
+   renews itself. If no browser window opens, or it opens in the wrong
+   browser or profile, Claude gives you the sign-in address after 15 seconds —
+   or at once if you say *"give me the sign-in link"*: open it in the browser
+   you use IFS in, sign in, then tell Claude you're done.
 
    ![The browser tab after signing in](docs/images/04-signed-in.png)
 
@@ -257,6 +300,8 @@ ask. The sign-in renews itself during a session; a new session signs in again
 
 ### Updating
 
+What each release changes is in [CHANGELOG.md](CHANGELOG.md).
+
 - **Claude Desktop extension:** install the newer `.mcpb`.
 - **Claude Code plugin:** `claude plugin marketplace update ifs-cloud-mcp`.
 - **Cloned:** run `git pull` in the folder, then start a new Claude session
@@ -269,45 +314,94 @@ ask. The sign-in renews itself during a session; a new session signs in again
 You only need a fork if you want to change the code; to use it, any of the
 others is enough.
 
-## Optional: give the assistant the IFS source
+## Optional: the IFS source tools
 
-Everything above works without any source code. This step is **only to make
-the assistant more accurate**: it adds no tools, and the safety rules stay
-the same. With the source it can:
+Everything above works without any source code. With an IFS source checkout
+on your PC, a third group of tools looks things up in it exactly, so the
+assistant stops guessing names:
 
-- check the exact name and parameters of an IFS method before calling it in
-  event SQL (`Customer_Order_API.Get_Objstate`, …);
-- explain how Core really behaves (what a state change does, which checks run);
-- see the customer's existing customizations, so new events and reports don't
-  clash with them.
+- an entity's table, views, keys and every attribute with its column and flags
+  (`ifs_entity`); a method's exact parameters, in Core and the customer layer
+  (`ifs_method`); an enumeration's values (`ifs_enumeration`);
+- what a projection publishes, what a page (`.client`) holds, a report's data
+  tree and layout, and where a method is called;
+- `ifs_check`: a customer-layer workspace checked against Core before you
+  deploy it — every override still matches Core's method, every call exists,
+  overtaken views keep Core's annotations — and, with an environment, what is
+  deployed there (status, compile errors).
 
-You need two folders on your PC, **read-only** for the assistant:
+You need, on your PC:
 
-- **Core** — the IFS Cloud source for the customer's release (from the
-  customer's build place or your Developer Studio checkout).
-- **Customer solution** — the customer's own repository (the `-Cust` files).
+- **Core** — the IFS Cloud source for the customer's release (your Developer
+  Studio checkout).
+- **Customer solution** (optional) — the customer's own repository (the
+  `-Cust` files).
 
-IFS source is licensed: keep it on your PC, and never copy it into this
-repository or share it.
+IFS source is licensed: it stays on your PC. The tools only read it, and the
+index they use holds names and line numbers, in your own folder.
 
-How (Claude Code):
+1. Name the folders in `config.json` (`.ifs-cloud-mcp\config.json` in your
+   home folder):
 
-1. Make a working folder for the customer, e.g. `C:/IFS/acme/work`.
-2. Copy [`examples/CLAUDE.md`](examples/CLAUDE.md) into it and fill in the
-   paths of the two folders and the environment names. It tells the assistant
-   where the source is, how to search it, and that it must never change it.
-3. Start Claude Code in the working folder with both folders added:
+   ```json
+   { "environments": { "CFG": { "host": "acme-cfg.ifs.cloud" } },
+     "releases": { "25.1.3": { "Core": "C:/IFS/25.1.3/core", "Cust": "C:/IFS/acme/solution" } } }
+   ```
+
+   Several releases: name each; `"default": "25.1.3"` picks the one used when
+   none is asked for.
+2. Build the index — a few minutes for a whole release, and again after the
+   checkout changes. From a copy of this repository (step 2A or C):
 
    ```
-   cd C:/IFS/acme/work
-   claude --add-dir C:/IFS/25.1.3/core --add-dir C:/IFS/acme/solution
+   node C:/Tools/ifs-cloud-mcp/scripts/build-index.js
    ```
 
-   (In a session that's already running: `/add-dir C:/IFS/25.1.3/core`.)
-4. Try it: **"Using the Core source, what does IFS check before a customer
-   order can be released?"**
+   It writes an `index` folder next to `config.json` (or where `"indexDir"`
+   says).
+3. Start a new session. The source tools are offered once `releases` is set.
+   Try *"What are the parameters of Customer_Order_API.Release_Order?"* or
+   *"Check my workspace C:/IFS/acme/workspaces/C_ORDER_FIX before I deploy
+   it."*
 
-Claude Desktop can't read local folders by itself; use Claude Code for this.
+To let the assistant also read the source files themselves, start Claude Code
+with the folders added (`claude --add-dir C:/IFS/25.1.3/core --add-dir
+C:/IFS/acme/solution`) and copy [`examples/CLAUDE.md`](examples/CLAUDE.md)
+into your working folder: it says where the source is and that it must never
+be changed.
+
+## More tools: groups and add-ons
+
+The tools come in groups. `"tools"` in `config.json` (or `IFS_TOOLS`, or the
+*Tool groups* setting of the Claude Desktop extension) says which are offered.
+Fewer tools also means less of every conversation spent describing them.
+
+| Group | What | Offered |
+|---|---|---|
+| `live` | The environment tools above: queries, events, custom fields, Quick Reports, lobby pages | by default |
+| `admin` | Configuration packages (ACPs), workflows, permissions — who can use what, grants and revokes — and page configurations | when you name it |
+| `source` | The IFS source tools | when `releases` is set |
+
+```json
+{ "tools": ["live", "admin"], "environments": { "CFG": { "host": "acme-cfg.ifs.cloud" } } }
+```
+
+`"all"` offers every group.
+
+**Add-ons.** Tools of your own, from files on your PC, run inside the same
+server:
+
+```json
+{ "add_ons": ["C:/Tools/my-tools/index.js"] }
+```
+
+Each file is a Node module that exports `{ instructions, tools: [{ name,
+description, inputSchema, annotations, run(ctx, args) }] }`; `ctx` holds the
+signed-in environments, the whole `config.json` (an add-on's own settings go
+there too) and this server's modules. [`lib/addons.js`](lib/addons.js) has the
+details. An add-on runs with the same rights as the server: name only files
+you trust. One that fails to load is skipped, and the server says why in its
+log.
 
 ## Everyday recipes
 
@@ -410,7 +504,7 @@ You talk; the assistant picks these. Listed here for reference.
 |---|---|
 | `ifs_env_status` | Which environments are configured, and who is signed in to each |
 | `ifs_env_setup` | The one-time setup for an environment, filled in |
-| `ifs_env_login` | Signs in up front (any other tool signs in on first use) |
+| `ifs_env_login` | Signs in up front (any other tool signs in on first use), or gives the sign-in address to open in the browser you choose |
 | `ifs_env_check` | The environment's IFS release, and for each tool whether everything it calls is there and granted to you; ends with text to report what is missing |
 | `ifs_env_describe` | IFS's own data dictionary: an LU's base view, table and package, its other views, and every column with its prompt, flags (key, mandatory, insertable, updatable, LOV), the table column behind it, references and enumerations. Search LUs by name or prompt. Columns of custom-field (`_CFT`) tables |
 | `ifs_env_navigator` | Finds a screen by its menu label: the menu path, page, projection, whether you may open it, and a link |
@@ -427,6 +521,32 @@ You talk; the assistant picks these. Listed here for reference.
 | `ifs_env_remove_custom_field` | **Write:** deletes a custom field as Entity Configuration does: disapprove, publish without it (if it was published), delete. The column's data is dropped only if you ask; one in a configuration package is refused unless you say to take it out |
 | `ifs_env_quick_report` | **Write:** a SQL Quick Report — create one, show or change one (SQL, title, comments, category), optionally publish it, or delete one; lists the parameters users will be asked for and runs it once after saving |
 | `ifs_env_lobby` | **Write:** lobby pages — list them; show a page, element or data source (with its SQL and what uses it); create a page of Counters and Bar Charts (each on a new SQL data source that is test-run before anything is saved), existing elements and section headings; remove a page, element or data source that nothing else uses |
+
+**Admin group** (`"tools": ["live", "admin"]`):
+
+| Tool | Does |
+|---|---|
+| `ifs_env_acp` | Application configuration packages: the list, one package's items by type, or which package holds an item |
+| `ifs_env_workflows` | BPA workflows: the deployed list; one workflow's versions with their deploy and lock state, and the event actions that run it |
+| `ifs_env_permissions` | Who can use a projection (permission sets, users, groups, pages) and a person's path to it; what a permission set, user or group has; two sets compared. **Write:** grant and revoke projections, system privileges, permission sets, users and groups on a permission set, and make a projection grant read-only or full |
+| `ifs_env_page_config` | Page Designer configurations: configured pages and their contexts, published or not, what is BEHIND the code and what changed underneath; what each command runs; two contexts or environments compared; who can use the page |
+
+**Source group** (`"releases"` set — see [the IFS source tools](#optional-the-ifs-source-tools)):
+
+| Tool | Does |
+|---|---|
+| `ifs_search` | Finds names when you know part of one: entities, tables, views, packages, enumerations, projections, clients, reports, methods |
+| `ifs_entity` | An entity from the source model: package, table, views, keys, every attribute with its column, type, flags and reference, and its states |
+| `ifs_method` | A PL/SQL method's exact signature, every overload, with file:line — Core and the customer layer |
+| `ifs_package` | Every method of a package as one-line signatures |
+| `ifs_enumeration` | An enumeration's values: name, DB value, client text |
+| `ifs_projection` | What a projection or fragment publishes: entity sets, actions and functions with parameters, the clients using it |
+| `ifs_callers` | Where a method is called, with the line, from PL/SQL, projections' implementations, views and report packages |
+| `ifs_report` | An operational report: model, RDF package, schema, layouts, parameters and its XML data tree |
+| `ifs_client` | What a page (`.client`) holds: navigator entries, pages, lists, groups, commands and what they call |
+| `ifs_layout` | A report layout (`.rdl`) outlined: page size, areas, tables, what each prints and when |
+| `ifs_grep` | A text or regular-expression search through the source, when nothing else answers |
+| `ifs_check` | Checks a customer-layer workspace against Core before it is deployed, and with an environment what is deployed there |
 
 ## What it does not do (yet)
 
@@ -445,6 +565,12 @@ You talk; the assistant picks these. Listed here for reference.
   or IFS itself.
 - **Hosting:** IFS-hosted environments (`<customer>-<env>.ifs.cloud`) only. A
   customer's own domain or an on-premises installation is not supported.
+- **Admin group:** ACPs, workflows and page configurations are read only —
+  exporting a package, deploying a workflow and publishing a page stay in IFS.
+  Permissions change only on a permission set (its own grants), and IFS still
+  refuses what it always refuses (IFS-managed and Limited Task User sets).
+- **Source group:** reads a checkout on your PC; it does not fetch source from
+  anywhere, and it never changes a file.
 
 ### Status
 
@@ -464,6 +590,13 @@ approved custom field that was never published, and a Quick Report on a 25R1
 DEV, each read back as gone. Taking an item out of its configuration package
 first, removing a published field, and publishing are not yet proven through
 the tool.
+
+New in 0.3.0 and not yet proven on a real environment: the admin group (ACPs,
+workflows, permissions, page configurations) is tested against the stub, and
+its calls are not yet run through `ifs_env_check` on a real one; the source
+group is tested against made-up source files; reading production
+(`allow_prod`) is tested against the stub; `node setup.js` is tested on
+made-up files.
 
 ### Releases
 
@@ -502,14 +635,54 @@ Releases reported to work, as they come in:
 
 - 25R1 (25.1.x) — every tool ready; proven as described under [Status](#status).
 
+## Reading production
+
+People who can see data in IFS want to ask about it in production too. Allow
+a production environment, and the server reads it as you, with your own IFS
+permissions — it changes nothing there:
+
+```json
+{ "environments": {
+    "CFG":  { "host": "acme-cfg.ifs.cloud" },
+    "PROD": { "host": "acme.ifs.cloud", "allow_prod": true }
+} }
+```
+
+Without a file: `IFS_ALLOW_PROD=PROD` next to `IFS_ENVIRONMENTS` (in the Claude
+Desktop extension, the *Production environments to read* setting).
+
+- **What works there:** SQL queries and CSV export, IFS's data dictionary, the
+  screen search, any projection read, and reading events, custom fields,
+  Quick Reports, lobby pages, permissions, configuration packages, workflows
+  and page configurations.
+- **What does not:** anything that changes IFS — events, custom fields,
+  Quick Reports, lobby pages, grants. Those tools refuse production before
+  they plan anything, not even a dry run. Make the change on DEV or CFG and
+  deliver it as you normally do.
+- **One record is saved there.** IFS has no API that runs SQL, so queries
+  run through a Quick Report of your own, *IFS MCP Scratch - <you>*: saved
+  the first time you query, its SQL replaced on each query. Nothing else is
+  written.
+- **The data goes to the AI model.** Production holds real customers,
+  employees and prices. Get the customer's agreement before you allow it, ask
+  only for what the question needs, and keep queries selective — they run on
+  the production database (see [Privacy](#privacy)).
+
+The customer's administrator creates the IAM client (step 1) in production
+too.
+
 ## Safety
 
-- **No production.** Hosts follow IFS's naming: `<customer>-cfg.ifs.cloud`
-  (CFG), `-uat`, `-dev`, `-test`, `-acc`, `-fix`, `-demo`, `-trn`, `-sandbox`,
-  with an optional number (`-dev1`), and build-platform hosts
-  (`*.build.ifs.cloud`). A bare `<customer>.ifs.cloud` is production and is
-  refused, for reads and writes alike, before anything is sent; so is any host
-  it cannot identify.
+- **Production: off, or read only.** Hosts follow IFS's naming:
+  `<customer>-cfg.ifs.cloud` (CFG), `-uat`, `-dev`, `-test`, `-acc`, `-fix`,
+  `-demo`, `-trn`, `-sandbox`, with an optional number (`-dev1`), and
+  build-platform hosts (`*.build.ifs.cloud`). A bare `<customer>.ifs.cloud`
+  is production and is refused, for reads and writes alike, before anything
+  is sent; so is any host it cannot identify — unless you allow it (see
+  [Reading production](#reading-production)). Allowed, it is only read:
+  every tool that changes IFS refuses it before it plans anything, and the
+  server sends it nothing but reads and the saves of your scratch Quick
+  Report.
 - **Dry run first.** Every write lists the exact calls and changes nothing
   unless you say *apply*. Applied, it stops at the first refusal and says
   which steps were made.
@@ -543,10 +716,12 @@ Releases reported to work, as they come in:
 | *Invalid parameter: redirect_uri* | The IAM client's redirect URI must be exactly `http://127.0.0.1:47823/callback`. |
 | *127.0.0.1 refused to connect* in the browser | The sign-in tab was loaded again more than two minutes after the sign-in. Close it; *"Which IFS environments can you reach?"* shows whether you are signed in. |
 | *Waiting for the sign-in … open this address* | No browser window opened, or the sign-in isn't finished yet. Open the address, sign in, then tell Claude you're done. |
+| The sign-in opens in the wrong browser or Chrome profile | Say *"give me the sign-in link"* and open it in the right one (any browser on the PC works). To make it open the right one every time, set `browser` in `config.json` — see the end of [step 2](#step-2--install-it-pick-one). |
 | *Not started - … needs what this environment does not have* | This environment's IFS release (or your grants) lacks something the tool calls; nothing was sent. *"Check CFG"* lists what works there — see [Releases](#releases). |
 | *IFS answered with an earlier query's result* | Another session signed in as the same user ran a query at the same moment. Ask again. |
 | *Port 47823 is in use* | Another sign-in is open, or another program uses the port. Close it — or use another port: set `"port"` for the environment in `config.json` and the same number in the IAM client's redirect URI. |
-| *… is PRODUCTION* | By design. Use a CFG, UAT, DEV or other non-production environment. |
+| *… is PRODUCTION* | Production is refused unless you allow it to be read — see [Reading production](#reading-production). |
+| *Not started - PROD is production* | By design: production is only read. Make the change on CFG, UAT or DEV and deliver it as usual. |
 | *Insufficient privileges* or 403 | Your IFS user lacks that permission; the same action in IFS would fail too. |
 | *No IFS environments are configured* | Step 2: the environments setting (or `config.json`). |
 | Claude Code doesn't list the `ifs_env_` tools | Start a new session after step 2; `claude mcp list` shows whether `ifs-cloud` is connected. |
@@ -559,7 +734,8 @@ Releases reported to work, as they come in:
 What the tools read — records, query results, and any source the assistant
 opens — goes into the conversation with the AI model, like anything else you
 show it. Follow the customer's data policy: prefer non-production environments
-with test or masked data, and ask for what the question needs — or export
+with test or masked data, allow production only with the customer's
+agreement, and ask for what the question needs — or export
 the rows to a CSV file, which keeps them out of the conversation. This server
 stores nothing: the sign-in lives in memory, and there are no logs on disk.
 
@@ -570,10 +746,13 @@ stores nothing: the sign-in lives in memory, and there are no logs on disk.
   back, the token endpoint, the projection calls, Lobby Designer's web server
   and a made-up data dictionary (`test/describe.js`) — then speaks MCP to
   `server.js` over stdio. Every name and value in the tests is made up.
-- `lib/hosts.js` — which environment a host is, and the production refusal.
+- `lib/hosts.js` — which environment a host is, and the production refusal
+  (lifted only for an environment that allows production, to read).
 - `lib/auth.js` — the browser sign-in (authorization code + PKCE, loopback
   redirect) and token refresh. `lib/client.js` — calls to projections (and
-  Lobby Designer), with one retry on IFS's "metadata outdated" error.
+  Lobby Designer), with one retry on IFS's "metadata outdated" error; to
+  production it sends nothing but reads and the scratch Quick Report's saves
+  (`prodAllows`).
 - `lib/tools.js` — the tools. Queries are saved into the scratch Quick Report
   at least a second apart: IFS versions the report's generated projection to
   the second, so two saves within one second would be answered with the first
@@ -584,10 +763,18 @@ stores nothing: the sign-in lives in memory, and there are no logs on disk.
   `lib/config.js` — environments from
   `IFS_ENVIRONMENTS` or `config.json`. `server.js` — the MCP protocol (stdio,
   JSON-RPC 2.0) and the tool schemas.
+- `lib/admin.js` (ACPs, workflows), `lib/permissions.js`,
+  `lib/pageconfig.js` — the admin group. `lib/source/` and
+  `scripts/build-index.js` — the source group and its index; their tests run
+  on made-up source in `test/fixtures` (no IFS source is in this repository).
+  `lib/addons.js` — loading add-ons.
 - `lib/compat.js` — what each tool calls (`NEEDS`), read against an
   environment's `$metadata` and views by `ifs_env_check` and before every
   write. The tests fail when a tool sends a call, field or parameter its
   `NEEDS` doesn't list, so the check can't miss one.
+- `setup.js` — `node setup.js` sets the server up for Claude Desktop: the
+  environments in `~/.ifs-cloud-mcp/config.json` and the server in
+  `claude_desktop_config.json`, keeping a copy of each file as it was.
 - `node scripts/pack-mcpb.js` builds the Claude Desktop extension
   (`dist/ifs-cloud-mcp-<version>.mcpb`) from `manifest.json`; the Claude Code
   plugin is `.claude-plugin/`, its server in `.mcp.json` (plugin uploads accept

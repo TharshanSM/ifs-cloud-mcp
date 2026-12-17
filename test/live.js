@@ -1,5 +1,5 @@
 "use strict";
-// The live tools (lib/env) against a stub IFS Cloud on 127.0.0.1: the
+// The live and admin tools against a stub IFS Cloud on 127.0.0.1: the
 // gateway's 401 naming the realm, Keycloak's discovery document, a sign-in
 // page that redirects back with a code, the token endpoint, and the
 // projection calls the tools make. Every name and value here is made up.
@@ -14,15 +14,20 @@ const HOME = path.resolve(__dirname, "..");
 const { checkHost, envFromHost } = require(path.join(HOME, "lib/hosts"));
 const { Hub, call, errText } = require(path.join(HOME, "lib/client"));
 const tools = require(path.join(HOME, "lib/tools"));
+const A = require("./access");
+// Every tool function the tests call, live and admin.
+const FNS = Object.assign({}, tools, require(path.join(HOME, "lib/admin")),
+  { permissions: require(path.join(HOME, "lib/permissions")).permissions, pageConfig: require(path.join(HOME, "lib/pageconfig")).pageConfig });
 // The tools as the tests call them: the stub tags each call it gets with the
 // tool that sent it, for the coverage check at the end (tests run one at a time).
 const TOOL_OF = { sql: "ifs_env_sql", exportCsv: "ifs_env_export_csv", describe: "ifs_env_describe", navigator: "ifs_env_navigator", events: "ifs_env_events",
   customFields: "ifs_env_custom_fields", createEvent: "ifs_env_create_event", setAction: "ifs_env_set_action", createCustomField: "ifs_env_create_custom_field",
   removeEvent: "ifs_env_remove_event", removeCustomField: "ifs_env_remove_custom_field", publishCustomFields: "ifs_env_publish_custom_fields",
-  quickReport: "ifs_env_quick_report", lobby: "ifs_env_lobby" };
+  quickReport: "ifs_env_quick_report", lobby: "ifs_env_lobby",
+  acp: "ifs_env_acp", workflows: "ifs_env_workflows", permissions: "ifs_env_permissions", pageConfig: "ifs_env_page_config" };
 let calling = null;
-const L = Object.assign({}, tools);
-for (const [fn, tool] of Object.entries(TOOL_OF)) L[fn] = async (...a) => { calling = tool; try { return await tools[fn](...a); } finally { calling = null; } };
+const L = Object.assign({}, FNS);
+for (const [fn, tool] of Object.entries(TOOL_OF)) L[fn] = async (...a) => { calling = tool; try { return await FNS[fn](...a); } finally { calling = null; } };
 const compat = require(path.join(HOME, "lib/compat"));
 
 const REALM = "acmecfg";
@@ -36,6 +41,7 @@ function stubIfs() {
     columns: { CUSTOMER_ORDER_TAB: [{ ColumnName: "ORDER_NO", OldValue: false, NewValue: true, DataType: "STRING" }, { ColumnName: "ROWSTATE", OldValue: false, NewValue: false, DataType: "STRING" }] },
     attrs: [], reports: {}, staged: {}, qrStage: 0, nextQr: 77, published: [], pkg: {}, cfg: {},
     lb: lobbySeed(), lbn: 0,
+    perm: A.permSeed(), pc: A.pageSeed(),
     nav: navSeed(),
   };
   const jwt = (claims) => b64url('{"alg":"none"}') + "." + b64url(JSON.stringify(claims)) + ".x";
@@ -187,6 +193,15 @@ function stubIfs() {
       if (st.metaEdit) st.metaEdit(x[1], doc);
       return json(res, 200, doc);
     }
+
+    // admin: permissions and page configurations (test/access.js), ACPs, workflows
+    if (/^(PermissionSetHandling|UserHandling|UserGroupHandling|ConfigurationHandling|AurenaPageDesigner)\.svc\//.test(p)) return A.stub(st, m, p, body, res, json, req.headers);
+    if (m === "GET" && p.startsWith("AppConfigPackageHandling.svc/AppConfigPackageSet?$filter")) return json(res, 200, { value: [{ PackageId: "C_ORDER_PKG", Description: "Order configuration", Objkey: "k" }] });
+    if (m === "GET" && p.startsWith("AppConfigPackageHandling.svc/AppConfigPackageSet")) return json(res, 200, { value: [{ PackageId: "C_ORDER_PKG", Description: "Order configuration" }] });
+    if (m === "GET" && p.startsWith("AppConfigPackageHandling.svc/AppConfigPackageItemSet")) return json(res, 200, { value: [{ PackageId: "C_ORDER_PKG", ConfigurationItemId: "C_ORDER_CHECK", ItemTypeDb: "CUSTOM_EVENT", ItemName: "C_ORDER_CHECK" }, { PackageId: "C_ORDER_PKG", ConfigurationItemId: "CustomerOrder-CF$_NOTE", ItemTypeDb: "CUSTOM_FIELD", ItemName: "NOTE" }] });
+    if (m === "GET" && p.startsWith("WorkFlowBpmnHandling.svc/WorkflowsDataSet")) return json(res, 200, { value: [{ ProcessKey: "C_ORDER_FLOW", Version: 2, DeployName: "Order flow", EventEnabled: true }] });
+    if (m === "GET" && p.startsWith("WorkFlowBpmnHandling.svc/BpmnWorkflowDataSet")) return json(res, 200, { value: [{ ProcessKey: "C_ORDER_FLOW", Version: 1, DeployStatus: "Deployed" }, { ProcessKey: "C_ORDER_FLOW", Version: 2, DeployStatus: "Deployed", LockedStatus: "Locked", LockedUser: "TESTER" }] });
+    if (m === "GET" && p.startsWith("WorkFlowBpmnHandling.svc/EventActionDataSet")) return json(res, 200, { value: [{ EventLuName: "CustomerOrder", EventId: "C_ORDER_CHECK", ActionNumber: "3", BpaKey: "C_ORDER_FLOW", BpaTypeLabel: "Workflow", BpaTimingLabel: "After", ActionEnable: true, EventEnable: true }] });
 
     // the navigator: contains(tolower(Label),'x') and ..., PageType eq '/T' or ..., Id eq N or ...
     if (m === "GET" && p.startsWith("ClientNavigator.svc/NavigatorEntries?")) {
@@ -416,6 +431,8 @@ module.exports = async function liveTests(ok, has, lacks) {
   // ---- hosts: PROD and anything unidentified are refused
   ok(checkHost("acme.ifs.cloud").error && /PRODUCTION/.test(checkHost("acme.ifs.cloud").error), "a bare host is PROD and refused");
   ok(checkHost("acme-prod.ifs.cloud").error, "an unknown suffix reads as PROD and is refused");
+  ok(checkHost("acme.ifs.cloud", { allowProd: true }).env.id === "prod" && checkHost("acme-cfg.ifs.cloud", { allowProd: true }).env.id === "cfg", "PROD is allowed, as PROD, only when its environment allows it");
+  has(checkHost("acme.ifs.cloud").error, "only if you allow it in config.json (\"allow_prod\": true on that environment), and then only reads it", "the refusal says how PROD can be read");
   ok(checkHost("acme-cfg.ifs.cloud").env.label === "CFG", "CFG is allowed");
   ok(envFromHost("acme-dev1.ifs.cloud").label === "DEV1" && envFromHost("acme-dev1.ifs.cloud").id === "dev", "a numbered suffix keeps its number in the label");
   ok(envFromHost("acme-x.build.ifs.cloud").id === "dev", "a build-platform host is DEV");
@@ -466,7 +483,7 @@ module.exports = async function liveTests(ok, has, lacks) {
     let t0 = Date.now(), msg = "";
     try { await L.login(quiet, {}); } catch (e) { msg = e.message; }
     const firstMs = Date.now() - t0;
-    ok(/Waiting for the sign-in to CFG in your browser\. .* open this address: http:\/\/127\.0\.0\.1:\d+\/auth\/realms\/\w+\/protocol\/openid-connect\/auth\?/.test(msg) && firstMs < 350, "a sign-in nobody finishes hands back its address after the first, short wait", firstMs + "ms " + msg);
+    ok(/Waiting for the sign-in to CFG in your browser\. .* or it opened in the wrong browser or profile, open this address in the one where you use IFS: http:\/\/127\.0\.0\.1:\d+\/auth\/realms\/\w+\/protocol\/openid-connect\/auth\?/.test(msg) && firstMs < 350, "a sign-in nobody finishes hands back its address after the first, short wait, for the right browser", firstMs + "ms " + msg);
     has(L.status(quiet), "sign-in open in the browser", "status says the sign-in is open");
     t0 = Date.now(); msg = "";
     try { await L.login(quiet, {}); } catch (e) { msg = e.message; }
@@ -480,6 +497,59 @@ module.exports = async function liveTests(ok, has, lacks) {
     const again = await fetch(qcb);
     has(await again.text(), "This sign-in is over. Ask your AI assistant to sign in to CFG again.", "and a reload says it is over");
     ok((await fetch(st.callbackUrl).catch(() => ({ status: "refused" }))).status === "refused", "a new sign-in closed the earlier one's lingering listener");
+
+    // ---- which browser a sign-in opens, and the address without one
+    const opened = [];
+    const spy = (url, program) => { opened.push(program); return true; };
+    const signIn = async (url) => { const r1 = await fetch(url, { redirect: "manual" }); return (await fetch(r1.headers.get("location"))).text(); };
+    const addr = (text) => text.slice(text.indexOf("http"));
+    // browser "none": nothing opens, and the first call answers at once with the address
+    const none = new Hub({ environments: { CFG: { host: "acme-cfg.ifs.cloud", port: 0, browser: "none" } } }, { originFor: () => st.origin, openBrowser: spy, waits: { first: 5000, next: 5000 } });
+    t0 = Date.now(); msg = "";
+    try { await L.login(none, {}); } catch (e) { msg = e.message; }
+    ok(/^To sign in to CFG, open this address in the browser where you use IFS .* It works for 10 minutes: http:\/\/127\.0\.0\.1:\d+\/auth\/realms\//.test(msg) && Date.now() - t0 < 2000 && opened.length === 0,
+      "browser none: no browser opens, and the first call hands back the address at once", (Date.now() - t0) + "ms, opened " + opened.length + ": " + msg.slice(0, 120));
+    has(await signIn(addr(msg)), "Signed in to CFG as TESTER@example.com", "the address signs in from whichever browser opens it");
+    has(await L.login(none, {}), "Signed in to CFG (acme-cfg.ifs.cloud) as TESTER@example.com", "and the next call finds the sign-in done");
+    // link_only: the default browser is configured, but nothing opens
+    const dflt = new Hub({ environments: { CFG: { host: "acme-cfg.ifs.cloud", port: 0 } } }, { originFor: () => st.origin, openBrowser: spy, waits: { first: 60, next: 60 } });
+    t0 = Date.now();
+    r = await L.login(dflt, { link_only: true });
+    ok(/^To sign in to CFG, open this address in the browser where you use IFS/.test(r) && opened.length === 0 && Date.now() - t0 < 2000, "link_only answers at once with the address and opens no browser", (Date.now() - t0) + "ms " + r.slice(0, 80));
+    has(await signIn(addr(r)), "Signed in to CFG as TESTER@example.com", "and that address signs in");
+    has(await L.login(dflt, { link_only: true }), "Signed in to CFG (acme-cfg.ifs.cloud) as TESTER@example.com", "link_only when already signed in says so");
+    // a sign-in already open in the (wrong) default browser: link_only gives that same address
+    const d2 = new Hub({ environments: { CFG: { host: "acme-cfg.ifs.cloud", port: 0 } } }, { originFor: () => st.origin, openBrowser: spy, waits: { first: 60, next: 60 } });
+    msg = "";
+    try { await L.login(d2, {}); } catch (e) { msg = e.message; }
+    ok(opened.length === 1 && opened[0] === null, "the default browser is opened with no program of its own", JSON.stringify(opened));
+    r = await L.login(d2, { link_only: true });
+    ok(addr(r) === addr(msg) && /^To sign in to CFG, open this address/.test(r) && opened.length === 1, "link_only during an open sign-in hands back its address and opens nothing more", r.slice(0, 80));
+    has(await signIn(addr(r)), "Signed in to CFG as TESTER@example.com", "and the sign-in finishes through it");
+    // browser: a program with its arguments, at the top for every environment, or one environment's own
+    const progHub = new Hub({ browser: ["C:/Browsers/chrome.exe", "--profile-directory=Profile 1"], environments: {
+      CFG: { host: "acme-cfg.ifs.cloud", port: 0 }, UAT: { host: "acme-uat.ifs.cloud", browser: "default" },
+      DEV: { host: "acme-dev.ifs.cloud", browser: "C:/Browsers/edge.exe" }, TST: { host: "acme-test.ifs.cloud", browser: 5 } } },
+      { originFor: () => st.origin, openBrowser: spy, waits: { first: 60, next: 60 } });
+    ok(progHub.session("UAT").env.browser === null && JSON.stringify(progHub.session("DEV").env.browser) === '["C:/Browsers/edge.exe"]',
+      "an environment's own browser setting wins over the one at the top", JSON.stringify([progHub.session("UAT").env.browser, progHub.session("DEV").env.browser]));
+    let bad = "";
+    try { progHub.session("TST"); } catch (e) { bad = e.message; }
+    has(bad, "TST: browser in config.json is \"none\", a program, or [program, its arguments...]", "a browser setting of another kind is refused, saying what it may be");
+    msg = "";
+    try { await L.login(progHub, { env: "CFG" }); } catch (e) { msg = e.message; }
+    ok(JSON.stringify(opened[opened.length - 1]) === '["C:/Browsers/chrome.exe","--profile-directory=Profile 1"]', "the sign-in opens the configured program with its arguments", JSON.stringify(opened[opened.length - 1]));
+    has(await signIn(addr(msg)), "Signed in to CFG as TESTER@example.com", "and finishes");
+    // a program that is not there: reported in the answer, never a crash
+    const { openBrowser } = require(path.join(HOME, "lib/auth"));
+    const missing = path.join(os.tmpdir(), "no-such-browser-" + crypto.randomBytes(4).toString("hex") + ".exe");
+    const failed = await new Promise((res) => { openBrowser("http://127.0.0.1:1/x", [missing], (e) => res(e.code || e.message)); setTimeout(() => res("no error"), 3000); });
+    ok(failed === "ENOENT", "openBrowser reports a program that does not exist instead of crashing", failed);
+    const gone = new Hub({ environments: { CFG: { host: "acme-cfg.ifs.cloud", port: 0, browser: [missing] } } }, { originFor: () => st.origin, openBrowser, waits: { first: 400, next: 400 } });
+    msg = "";
+    try { await L.login(gone, {}); } catch (e) { msg = e.message; }
+    has(msg, "(The browser could not be started: ", "the wait's answer says the browser could not be started, with the address");
+    has(await signIn(addr(msg).replace(/ \(The browser could not.*$/, "")), "Signed in to CFG as TESTER@example.com", "and the address still signs in");
 
     // a token IFS no longer accepts is renewed once, through the refresh token
     st.tokens.clear();
@@ -987,6 +1057,72 @@ module.exports = async function liveTests(ok, has, lacks) {
     r = await L.sql(roHub, { sql: "SELECT order_no, state FROM customer_order" });
     has(r, "2 rows", "queries still run on a read-only environment");
 
+    // ---- PROD, where config.json allows it: read only - queries and reads run, nothing that changes IFS does
+    {
+      const prodHub = new Hub({ environments: { PROD: { host: "acme.ifs.cloud", port: 0, allow_prod: true } } }, { originFor: () => st.origin, openBrowser: browser(st), saveGapMs: 0, qrRunWaitMs: 0 });
+      const from = st.log.length;
+      has(L.status(prodHub), "acme.ifs.cloud  (PROD, client IFS_Cloud_MCP, production: read only, nothing that changes IFS runs here)", "status marks an allowed PROD as read only");
+      const pe = prodHub.session("PROD").env;
+      ok(pe.prod === true && pe.readOnly === true, "PROD is marked production and read-only, whatever read_only says", JSON.stringify(pe));
+      ok(new Hub({ environments: { PROD: { host: "acme.ifs.cloud", allow_prod: true, read_only: false } } }).session("PROD").env.readOnly === true, "read_only: false does not make PROD writable");
+      r = await L.sql(prodHub, { sql: "SELECT order_no, state FROM customer_order" });
+      has(r, "2 rows", "PROD: a query runs");
+      has(r, "· production, read only]", "PROD: every answer says it is production");
+      has(await L.get(prodHub, { path: "Widgets.svc/WidgetSet?$select=WidgetNo" }), "2 rows", "PROD: a projection read runs");
+      has(await L.quickReport(prodHub, { quick_report_id: "78" }), "Open orders", "PROD: a Quick Report is shown");
+      has(await L.lobby(prodHub, {}), "Sales overview", "PROD: lobby pages are listed");
+      has(await L.permissions(prodHub, { permission_set: "order_clerk" }), "ORDER_CLERK", "PROD: a permission set is read");
+      const refused = "Not started - PROD is production (PROD), which ifs-cloud-mcp only reads, so ";
+      has(await L.createEvent(prodHub, { lu: "CustomerOrder", event_id: "C_PROD_EV", table: "CUSTOMER_ORDER_TAB", fire_on: ["new"], action: { sql: "BEGIN NULL; END;", enabled: false }, apply: true }), refused + "ifs_env_create_event does not run there - not even as a dry run", "PROD: no event is created, not even a dry run");
+      has(await L.setAction(prodHub, { lu: "CustomerOrder", event_id: "C_ORDER_CHECK", action_number: "1", sql: "BEGIN NULL; END;", apply: true }), refused + "ifs_env_set_action", "PROD: no action is changed");
+      has(await L.removeEvent(prodHub, { lu: "CustomerOrder", event_id: "C_ORDER_CHECK", apply: true }), refused + "ifs_env_remove_event", "PROD: no event is removed");
+      has(await L.createCustomField(prodHub, { lu: "CustomerOrder", attribute: "PROD_NOTE", prompt: "Prod note", data_type: "STRING", apply: true }), refused + "ifs_env_create_custom_field", "PROD: no custom field is created");
+      has(await L.quickReport(prodHub, { title: "Prod report", sql: "SELECT 1 FROM dual", apply: true }), refused + "ifs_env_quick_report", "PROD: no Quick Report is created");
+      has(await L.quickReport(prodHub, { quick_report_id: "78", sql: "SELECT 2 FROM dual", apply: true }), refused + "ifs_env_quick_report", "PROD: no Quick Report is changed");
+      has(await L.lobby(prodHub, { page_id: LB.pg1, remove: true, apply: true }), refused + "ifs_env_lobby", "PROD: no lobby page is removed");
+      has(await L.permissions(prodHub, { permission_set: "report_viewer", grant: { projections: ["InvoiceHandling"] }, apply: true }), refused + "ifs_env_permissions", "PROD: nothing is granted");
+      await L.publishCustomFields(prodHub, { lu: "CustomerOrder", apply: true });
+      await L.removeCustomField(prodHub, { lu: "CustomerOrder", attribute: "pick_note", apply: true });
+      r = await L.check(prodHub, { fresh: true });
+      has(r, "Production, read only: ifs_env_create_event, ifs_env_set_action, ifs_env_remove_event, ifs_env_create_custom_field, ifs_env_publish_custom_fields, ifs_env_remove_custom_field refuse it", "PROD: the check names the tools that refuse it");
+      ok(/Ready here \(\d+\): [^\n]*ifs_env_sql/.test(r) && !/Ready here[^\n]*ifs_env_create_event/.test(r), "PROD: the check offers the reads, not the writes", r);
+      // what reached PROD: reads, and the user's own scratch report (made once, its SQL replaced)
+      const ps = prodHub.session("PROD");
+      const sent = st.log.slice(from).filter((l) => l.method !== "GET" && l.method !== "TOKEN");
+      const scratchOnly = (l) => (l.method === "POST" && /^QuickReportHandling\.svc\/(QuickReportVirtualSet|SaveNewAction|QuickReportVirtualSet\(Objkey='[^']*'\)\/IfsApp\.QuickReportHandling\.QuickReportVirtual_CleanupVirtualEntity)$/.test(l.path))
+        || (l.method === "PATCH" && l.path === "QuickReportHandling.svc/QuickReportSet(QuickReportId=" + ps.scratch + ")" && Object.keys(l.body || {}).join() === "SqlExpression");
+      ok(sent.length > 0 && sent.every(scratchOnly), "PROD: nothing but reads and the scratch report's saves was sent", sent.map((l) => l.method + " " + l.path).join("; "));
+      // and below the tools: the planner and the client refuse it too
+      let threw = "";
+      try { new FNS.helpers.Run(ps, true); } catch (e) { threw = e.message; }
+      has(threw, "PROD is production (PROD), which ifs-cloud-mcp only reads, so a write does not run there", "PROD: the planner refuses it");
+      const cl = require(path.join(HOME, "lib/client"));
+      const n0 = st.log.length;
+      const refuses = async (req, what) => { let m = ""; try { await cl.call(ps, req); } catch (e) { m = e.message; } has(m, "PROD is production (PROD), which ifs-cloud-mcp only reads: it did not send", what); };
+      await refuses({ method: "POST", path: "CustomEventHandling.svc/FndEvents", body: {} }, "PROD: the client sends no write");
+      await refuses({ method: "DELETE", path: "QuickReportHandling.svc/QuickReportSet(QuickReportId=78)" }, "PROD: the client sends no delete");
+      await refuses({ method: "PATCH", path: "QuickReportHandling.svc/QuickReportSet(QuickReportId=78)", scratch: true, body: { SqlExpression: "SELECT 1 FROM dual" } }, "PROD: only the user's own scratch report's SQL is saved");
+      await refuses({ method: "PATCH", path: "QuickReportHandling.svc/QuickReportSet(QuickReportId=" + ps.scratch + ")", scratch: true, body: { SqlExpression: "SELECT 1 FROM dual", Description: "x" } }, "PROD: and only its SQL");
+      await refuses({ method: "POST", path: "QuickReportHandling.svc/QuickReportVirtualSet", scratch: true, body: { Description: "Open orders", QrType: "SQLStatement" } }, "PROD: a report other than the scratch one is not made");
+      await refuses({ method: "POST", path: "QuickReportHandling.svc/PublishAction", scratch: true, body: { QuickReportId: 78 } }, "PROD: a scratch flag opens nothing else");
+      ok(st.log.length === n0, "PROD: and none of those reached IFS", st.log.length - n0);
+    }
+
+    // ---- admin: ACPs and workflows
+    has(await L.acp(hub, {}), "C_ORDER_PKG", "ACP list");
+    r = await L.acp(hub, { package: "C_ORDER_PKG" });
+    has(r, "CUSTOM_EVENT: C_ORDER_CHECK", "ACP items by type");
+    has(r, "CUSTOM_FIELD: CustomerOrder-CF$_NOTE (NOTE)", "ACP item names");
+    has(await L.acp(hub, { item: "note" }), "C_ORDER_PKG", "which ACP holds an item");
+    r = await L.workflows(hub, { workflow: "C_ORDER_FLOW" });
+    has(r, "Workflow C_ORDER_FLOW - 2 versions", "workflow versions");
+    has(r, "CustomerOrder.C_ORDER_CHECK action 3 - Workflow, After", "the event actions that run it");
+    has(await L.workflows(hub, {}), "C_ORDER_FLOW", "workflow list");
+
+    // ---- admin: permissions and page configurations (test/access.js)
+    await A.tests(ok, has, lacks, { hub, st, stubIfs, browser, Hub, P: Object.assign({}, require(path.join(HOME, "lib/permissions")), { permissions: L.permissions }),
+      PC: Object.assign({}, require(path.join(HOME, "lib/pageconfig")), { pageConfig: L.pageConfig }) });
+
     // ---- ifs_env_check: every tool against the environment's own descriptions
     r = await L.check(hub, { fresh: true });
     has(r, "IFS Cloud 25.1.0 - this server is built and tested on 25.1.x.", "the check names the release");
@@ -1013,6 +1149,14 @@ module.exports = async function liveTests(ok, has, lacks) {
     has(r, "Not started - ifs_env_create_custom_field", "and its apply");
     ok(writes() === before, "nothing was written", writes() - before);
     has(await L.createEvent(hub, { lu: "CustomerOrder", event_id: "C_GAP_TEST", table: "CUSTOMER_ORDER_TAB", fire_on: ["modify"], action: { sql: "BEGIN NULL; END;", enabled: false } }), "Dry run", "other writes still run");
+    // a permission change runs the same check before it starts
+    st.metaEdit = (proj, doc) => { if (proj === "PermissionSetHandling") delete doc["IfsApp.PermissionSetHandling"].Container.GrantUsers; };
+    has(await L.check(hub, { fresh: true }), "ifs_env_permissions:\n    - PermissionSetHandling: GrantUsers is not there", "a missing action makes the permissions tool not ready");
+    before = writes();
+    r = await L.permissions(hub, { permission_set: "ORDER_CLERK", grant: { users: ["DAVE"] } });
+    has(r, "Not started - ifs_env_permissions needs what this environment does not have:\n  - PermissionSetHandling: GrantUsers is not there\nNothing was sent.", "a permission change that is not ready refuses, even its dry run");
+    ok(writes() === before, "and sends nothing", writes() - before);
+    has(await L.permissions(hub, { projection: "CustomerOrderHandling" }), "Projection CustomerOrderHandling", "its reads still answer");
 
     // not granted, not there, a view IFS refuses
     st.metaEdit = null;
@@ -1056,6 +1200,7 @@ module.exports = async function liveTests(ok, has, lacks) {
       for (const x of fields) if (!known.has(x)) uncovered.add(what + " " + x);
     }
     ok(seen > 50 && !uncovered.size, "every call a tool sends is in its NEEDS in lib/compat.js", seen + " calls; not covered: " + [...uncovered].join("; "));
+    if (uncovered.size) console.log("     not covered:\n       " + [...uncovered].join("\n       "));
   } finally {
     server.close();
   }

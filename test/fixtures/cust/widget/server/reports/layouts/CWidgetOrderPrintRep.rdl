@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<report-layout>
+   <properties>
+      <report-id>WIDGET_ORDER_PRINT_REP</report-id>
+      <report-title>Widget Order Print Landscape</report-title>
+      <schema>WidgetOrderPrintRep.xsd</schema>
+      <width>29.7cm</width>
+      <height>21cm</height>
+      <margin-top>1cm</margin-top>
+      <margin-right>1cm</margin-right>
+      <margin-bottom>1cm</margin-bottom>
+      <margin-left>1cm</margin-left>
+   </properties>
+   <page-body>
+      <table>
+         <table-column>
+            <properties>
+               <width>20cm</width>
+            </properties>
+         </table-column>
+         <table-body>
+            <data>/tns:WIDGET_ORDER_PRINT_REP_REQUEST/tns:WIDGET_ORDER_PRINT_REP/tns:ORDER_LINES/tns:ORDER_LINE</data>
+            <table-row>
+               <table-cell>
+                  <data>tns:C_EXTRA</data>
+                  <text-field/>
+               </table-cell>
+            </table-row>
+         </table-body>
+      </table>
+   </page-body>
+   <page>
+      <properties>
+         <page-type>first</page-type>
+      </properties>
+      <reference>
+         <properties>
+            <id>page-body</id>
+         </properties>
+      </reference>
+   </page>
+</report-layout>
