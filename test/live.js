@@ -51,6 +51,7 @@ function stubIfs() {
     return { access_token: access, refresh_token: "refresh-" + st.tokens.size, expires_in: 300 };
   };
   const json = (res, status, body, headers) => { res.writeHead(status, Object.assign({ "Content-Type": "application/json" }, headers || {})); res.end(body == null ? "" : JSON.stringify(body)); };
+  const qrTag = (r) => (st.tagged ? { "@odata.etag": "W/\"" + (r.version || 0) + "\"" } : {});   // a Quick Report's version, in a list too
   const read = (req) => new Promise((r) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => r(b)); });
   const evOf = (lu, id) => st.events.find((e) => e.EventLuName === lu && e.EventId === id);
 
@@ -139,7 +140,7 @@ function stubIfs() {
     }
     if (m === "POST" && p === "CustomEventHandling.svc/RemovePackage") { delete st.pkg[body.EventLuName + "." + body.EventId]; return json(res, 204); }
     if (m === "POST" && p === "EventActionHandling.svc/RemovePackage") {
-      if (typeof body.ActionNumber !== "string") return json(res, 400, { error: { code: "X", message: "ActionNumber as IFS's page sends it" } });
+      if (typeof body.ActionNumber !== "number") return json(res, 400, { error: { code: "ODP_DESERIALIZATION_ERROR", message: "Error while de-serializing contents.", details: [{ message: "Invalid json type: STRING for Edm.Decimal property: ActionNumber" }] } });
       delete st.pkg[body.EventLuName + "." + body.EventId + "." + body.ActionNumber]; return json(res, 204);
     }
     if (m === "POST" && p === "NewCustomEventAssistantHandling.svc/FndEvents") { st.stagedEvent = body; return json(res, 201, Object.assign({ Objkey: "EVK1" }, body)); }
@@ -216,12 +217,13 @@ function stubIfs() {
     if (m === "GET" && p.startsWith("QuickReportHandling.svc/ReportCategorySet")) return json(res, 200, { value: [{ CategoryId: 1, Description: "Sales" }, { CategoryId: 2, Description: "Finance" }] });
     if (m === "GET" && p.startsWith("QuickReportHandling.svc/QuickReportSet?")) {
       const sw = /startswith\(tolower\(Description\),'([^']*)'\)/.exec(p), eq = /tolower\(Description\) eq '([^']*)'/.exec(p);
-      return json(res, 200, { value: Object.values(st.reports).filter((r) => (!sw || r.Description.toLowerCase().startsWith(sw[1])) && (!eq || r.Description.toLowerCase() === eq[1])) });
+      return json(res, 200, { value: Object.values(st.reports).filter((r) => (!sw || r.Description.toLowerCase().startsWith(sw[1])) && (!eq || r.Description.toLowerCase() === eq[1])).map((r) => Object.assign(qrTag(r), r)) });
     }
     if ((x = /^QuickReportHandling\.svc\/QuickReportSet\(QuickReportId=(\d+)\)(\?\$select=[A-Za-z,]+)?$/.exec(p))) {
       const r = st.reports[x[1]];
       if (!r) return json(res, 404, { error: { code: "DATABASE_ERROR", message: "The Quick Report does not exist." } });
-      if (m === "GET") return json(res, 200, r);
+      const tag = () => qrTag(r);
+      if (m === "GET") return json(res, 200, Object.assign(tag(), r));
       if (m === "DELETE") {
         if (r.inPackage) return json(res, 500, { error: { code: "DATABASE_ERROR", message: "ORA-20110: QuickReport.ITEM_CONNECTED_TO_PKG: The Quick Report cannot be deleted, unless removed from the package \"" + r.inPackage + "\"." } });
         delete st.reports[x[1]];
@@ -229,13 +231,23 @@ function stubIfs() {
       }
       if (m === "PATCH") {
         if (/BROKEN/.test(body.SqlExpression || "")) return json(res, 400, { error: { code: "DATABASE_ERROR", message: "ORA-00942: table or view does not exist" } });
+        if (st.tagged) {
+          const old = () => req.headers["if-match"] !== "*" && req.headers["if-match"] !== tag()["@odata.etag"];
+          const refuse = (status, code, what) => { st.refused = (st.refused || 0) + 1; return json(res, status, { error: { code: status === 412 ? "DB_OBJECT_MODIFIED" : "DATABASE_ERROR", message: "Refused.", details: [{ code, message: "ORA-" + code + ": QuickReport." + what }] } }); };
+          if (old() || st.alwaysOld) return refuse(412, 20114, "FND_MODIFIED");
+          if (r.locked) return refuse(500, 20113, "FND_LOCKED");
+          r.locked = true;
+          await new Promise((ok) => setTimeout(ok, 5));
+          r.locked = false;
+          r.version = Math.floor(Date.now() / st.tagged);
+        }
         if (st.badSql && st.badSql.test(body.SqlExpression || "")) return json(res, 500, { error: { code: "DATABASE_ERROR", message: "Database error occurred. Contact administrator.", details: [{ message: "ORA-20105: QuickReport.SQL_EXPRESSION: Sql Expression is wrong [" + body.SqlExpression + "]." }] } });
         Object.assign(r, body); st.sql = r.SqlExpression; (st.sqlLog = st.sqlLog || []).push(st.sql);
         // the columns IFS works out from the SQL - given here only for the stale-cache tests
         if (/STALE_TEST/.test(st.sql)) r.DataTypesAttr = "!QUICK_REPORT\n$FRESH_COL=STRING\n";
         else if (/EXPR_TEST/.test(st.sql)) r.DataTypesAttr = "!QUICK_REPORT\n$COUNT(*)=NUMBER\n$'A'||'B'=STRING\n";
         else delete r.DataTypesAttr;
-        return json(res, 204);
+        return st.tagged ? json(res, 200, Object.assign(tag(), r)) : json(res, 204);
       }
     }
     if (m === "POST" && p === "QuickReportHandling.svc/QuickReportVirtualSet") { const k = "QRK" + (++st.qrStage); st.staged[k] = body; return json(res, 201, Object.assign({ Objkey: k }, body)); }
@@ -257,6 +269,18 @@ function stubIfs() {
     }
     if (m === "GET" && (x = /^QuickReports\.svc\/QuickReport_(\d+)\(/.exec(p)) && st.reports[x[1]]) {
       st.qrReads = (st.qrReads || 0) + 1;
+      // IFS's cache of the metadata lagging the save
+      if (st.outdated > 0) { st.outdated--; return json(res, 503, { error: { code: "MI_MODIFIED_ERROR", message: "Cached Service metadata is outdated" } }); }
+      // a query that answers its own name, from the projection cached for the report's version;
+      // st.onRead: what another program does while the rows are read
+      const rep = st.reports[x[1]];
+      if (/ECHO/.test(st.sql || "") || (st.tagged && st.cached && st.cached.version === rep.version)) {
+        if (!st.cached || st.cached.version !== rep.version || !st.tagged) st.cached = { version: rep.version, sql: rep.SqlExpression };
+        const name = (/ECHO (\w+)/.exec(st.cached.sql) || [])[1] || "someone else's";
+        await new Promise((ok) => setTimeout(ok, 5));
+        if (st.onRead) st.onRead(rep);
+        return json(res, 200, { value: [{ C1_TAG: name }] });
+      }
       // IFS's cache of the report's projection lagging the PATCH: the previous answer, st.stale.reads times
       if (st.stale && st.stale.reads > 0) { st.stale.reads--; return json(res, 200, { value: st.stale.rows }); }
       if (/STALE_TEST/.test(st.sql || "")) return json(res, 200, { value: [{ "@odata.etag": "e", C1_FRESH_COL: "fresh" }] });
@@ -664,7 +688,7 @@ module.exports = async function liveTests(ok, has, lacks) {
     has(r, "Dry run", "remove event dry run");
     has(r, "Event CustomerOrder.C_RM_TEST - enabled, fires on new of CUSTOMER_ORDER_TAB; it goes with its 2 action(s).", "says what goes");
     has(r, "1. delete action 1 (ExecuteOnlineSQL - First)\n   DELETE EventActionHandling.svc/FndEventActions(EventLuName='CustomerOrder',EventId='C_RM_TEST',ActionNumber='1')", "an action without a package is deleted at once");
-    has(r, "2. take action 2 out of package ACME-CFG-01\n   POST EventActionHandling.svc/RemovePackage  {\"EventLuName\":\"CustomerOrder\",\"EventId\":\"C_RM_TEST\",\"ActionNumber\":\"2\"}", "a packaged action leaves its package first, its number as IFS's page sends it");
+    has(r, "2. take action 2 out of package ACME-CFG-01\n   POST EventActionHandling.svc/RemovePackage  {\"EventLuName\":\"CustomerOrder\",\"EventId\":\"C_RM_TEST\",\"ActionNumber\":2}", "a packaged action leaves its package first, its number sent as a number");
     has(r, "4. take the event out of package ACME-CFG-01", "then the event leaves its package");
     has(r, "5. delete the event\n   DELETE CustomEventHandling.svc/FndEvents(EventLuName='CustomerOrder',EventId='C_RM_TEST')", "and is deleted last");
     ok(rmCalls() === before, "a dry run deletes nothing");
@@ -778,6 +802,76 @@ module.exports = async function liveTests(ok, has, lacks) {
     await L.sql(hub, { sql: "SELECT 1 FROM dual", params: { COMPANY: "1% & 'x'/y" } });
     ok(st.log.some((l) => l.path === "QuickReports.svc/QuickReport_77(COMPANY='1% & ''x''/y')?$top=51"), "a value is encoded in the URL and its quotes doubled", st.log.map((l) => l.path).filter((p) => /QuickReport_77/.test(p)).pop());
 
+    {
+      // ---- the scratch report shared: this server's queries at once, and another program's
+      // (st.tagged: the stub's "second" in ms, to which IFS versions a report and caches its projection)
+      const io = hub.session("CFG").io;
+      const echo = (n) => "SELECT tag FROM t WHERE 'ECHO " + n + "' IS NOT NULL";
+      const ask = (h, n) => L.sql(h, { sql: echo(n) });
+      const own = (list, names) => list.every((x, i) => x.endsWith("TAG\n" + names[i]));
+      const brief = (list) => list.map((x) => x.split("\n").slice(1).join(" ").slice(0, 160)).join(" / ");
+      st.tagged = 100; io.saveGapMs = 110; io.catchUpMs = [1, 1, 1];
+      let names = ["a1", "a2", "a3", "a4", "a5", "a6"], all;
+      saves0 = saves();
+      all = await Promise.all(names.map((n) => ask(hub, n)));
+      ok(own(all, names), "queries asked at the same time each get their own rows", brief(all));
+      ok(saves() - saves0 === 6 && !st.refused, "one after another: one save each, none refused", (saves() - saves0) + " saves, " + st.refused + " refused");
+      // a second AI app of the same user: its own server, the same scratch report
+      const hub2 = new Hub({ environments: { CFG: { host: "acme-cfg.ifs.cloud", port: 0 } } }, { originFor: () => st.origin, openBrowser: browser(st), saveGapMs: 110, catchUpMs: [1, 1, 1] });
+      names = ["b1", "c1", "b2", "c2", "b3", "c3", "b4", "c4"];
+      all = await Promise.all(names.map((n) => ask(n[0] === "b" ? hub : hub2, n)));
+      ok(own(all, names), "two programs at the same time: each query gets its own rows", brief(all));
+      ok(st.refused > 0, "IFS refused the saves that would have gone over the other program's", st.refused);
+      ok(hub2.session("CFG").scratch === hub.session("CFG").scratch, "and both used the one report");
+      // another program that asks for no tag (an older version) saves while the rows are read
+      let times = 1;
+      st.onRead = (rep) => { if (times-- > 0) { rep.SqlExpression = echo("other"); rep.version++; } };
+      saves0 = saves();
+      r = await ask(hub, "d1");
+      ok(own([r], ["d1"]) && saves() - saves0 === 2, "another program's save while the rows are read: the query runs again", (saves() - saves0) + " saves: " + r);
+      times = 99;
+      saves0 = saves();
+      r = await ask(hub, "d2");
+      has(r, "Another program saved the scratch Quick Report while this query ran (a second AI app signed in as you?), 3 times in a row, so its rows are not shown. Ask again.", "every time: said, after 3 saves");
+      ok(saves() - saves0 === 3 && !/TAG/.test(r), "and no rows are shown", r);
+      st.onRead = null;
+      // it can't get its save in at all
+      st.alwaysOld = true; io.saveGapMs = 1;
+      saves0 = saves();
+      has(await ask(hub, "d3"), "Another program keeps saving the scratch Quick Report the queries run through (a second AI app signed in as you?), so this query did not run. Ask again.", "a save refused every time ends, and is said");
+      ok(saves() === saves0, "and nothing was saved over the other program's");
+      st.alwaysOld = false; io.saveGapMs = 110;
+      // a query IFS refuses holds up no other
+      all = await Promise.all([L.sql(hub, { sql: "SELECT BROKEN FROM x" }), ask(hub, "e1")]);
+      ok(/The query was refused: .*ORA-00942/.test(all[0]) && own([all[1]], ["e1"]), "a refused query ends its turn, and the next one runs", brief(all));
+      // 503 MI_MODIFIED_ERROR: every read is sent twice (lib/client.js), then waited for
+      st.outdated = 4;
+      r = await ask(hub, "f1");
+      ok(own([r], ["f1"]) && st.outdated === 0, "metadata IFS calls outdated right after a save is waited out", r);
+      st.outdated = 99;
+      has(await ask(hub, "f2"), "The query failed: HTTP 503 on GET QuickReports.svc/QuickReport_77(): MI_MODIFIED_ERROR: Cached Service metadata is outdated", "and said when it stays");
+      st.outdated = 0;
+      // pages belong to the query's turn: the next query saves only after the last one
+      const pageDir = fs.mkdtempSync(path.join(os.tmpdir(), "ifs-cloud-mcp-pages-"));
+      try {
+        const f = path.join(pageDir, "paged.csv");
+        all = await Promise.all([L.exportCsv(hub, { sql: "SELECT n FROM x WHERE 'CSV_PAGED' IS NOT NULL", csv_file: f }), ask(hub, "g1")]);
+        ok(/saved 4 rows/.test(all[0]) && fs.readFileSync(f, "utf8") === "\uFEFFN\r\n1\r\n2\r\n3\r\n4\r\n" && own([all[1]], ["g1"]), "a paged answer is read to its end before the next query is saved", brief(all));
+      } finally { fs.rmSync(pageDir, { recursive: true, force: true }); }
+      // the scratch report deleted in IFS: made again, and waited for until IFS knows it
+      delete st.reports[hub.session("CFG").scratch];
+      st.lagNext = 2;
+      r = await ask(hub, "h1");
+      ok(own([r], ["h1"]) && Object.keys(st.reports).join() === "78" && hub.session("CFG").scratch === "78", "a deleted scratch report is made again, and read once IFS has registered it", Object.keys(st.reports).join() + ": " + r);
+      // an environment that gives no tags (nothing to compare with) works as before; its report is 77 again for the tests below
+      st.tagged = 0; st.cached = null; io.saveGapMs = 0;
+      st.reports = { 77: Object.assign(st.reports[78], { QuickReportId: 77 }) };
+      hub.session("CFG").scratch = "77"; hub.session("CFG").scratchTag = null;
+      ok(own([await ask(hub, "i1")], ["i1"]), "without version tags a query still runs");
+      st.nextQr = 78;
+      await L.sql(hub, { sql: "SELECT 1 FROM dual" });
+    }
+
     // ---- Quick Reports
     has(await L.quickReport(hub, { title: "Open orders", sql: "UPDATE x SET y = 1" }), "one SELECT or WITH statement", "a report's SQL must be a query");
     has(await L.quickReport(hub, { title: "x".repeat(51), sql: "SELECT 1 FROM dual" }), "1-50 characters", "the title length is checked");
@@ -866,6 +960,9 @@ module.exports = async function liveTests(ok, has, lacks) {
     ok(st.log.filter((l) => /^QuickReports\.svc\/QuickReport_81\(/.test(l.path)).length === 5, "five reads at most");
     st.lag = {};
     ok(!st.reports[79], "and is gone");
+    st.outdated = 4;   // each read is sent twice (lib/client.js)
+    r = await L.quickReport(hub, { title: "Lag check three", sql: "SELECT order_no FROM customer_order", apply: true });
+    ok(/test run: it answers/.test(r) && st.outdated === 0, "metadata IFS calls outdated after a save is read again too", r);
 
     // ---- lobbies
     const lw = () => st.log.filter((l) => l.path.startsWith("lobby:") && l.method !== "GET");

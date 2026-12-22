@@ -587,9 +587,10 @@ actions, projections, grants and views out. Deleting events, custom fields and
 Quick Reports, and publishing custom fields, follow calls captured from IFS's
 own pages on a 25R1 DEV. The tool has deleted an event with its action, an
 approved custom field that was never published, and a Quick Report on a 25R1
-DEV, each read back as gone. Taking an item out of its configuration package
-first, removing a published field, and publishing are not yet proven through
-the tool.
+DEV, each read back as gone. An event and its action have also been taken out
+of their configuration package and deleted, on a 25R1 CFG. Taking a custom
+field out of its package first, removing a published field, and publishing are
+not yet proven through the tool.
 
 The admin group (ACPs, workflows, permissions, page configurations) is
 checked on a 25R1 DEV: `ifs_env_check` finds every call it makes there, and
@@ -701,7 +702,8 @@ too.
   existing file unless you say so.
 - **One scratch Quick Report.** Queries run through a Quick Report of your own
   titled `IFS MCP Scratch - <USER>`, made on first use and reused; its SQL is
-  replaced on every query.
+  replaced on every query. So queries run one after another, about 1.5 seconds
+  each. Two AI apps signed in as you share it safely, but wait for each other.
 - **Lobby removals** never touch IFS's locked objects, or an element or data
   source that another page still uses.
 - **Removals and packages.** An event, action or custom field that a
@@ -719,7 +721,7 @@ too.
 | *Waiting for the sign-in … open this address* | No browser window opened, or the sign-in isn't finished yet. Open the address, sign in, then tell Claude you're done. |
 | The sign-in opens in the wrong browser or Chrome profile | Say *"give me the sign-in link"* and open it in the right one (any browser on the PC works). To make it open the right one every time, set `browser` in `config.json` — see the end of [step 2](#step-2--install-it-pick-one). |
 | *Not started - … needs what this environment does not have* | This environment's IFS release (or your grants) lacks something the tool calls; nothing was sent. *"Check CFG"* lists what works there — see [Releases](#releases). |
-| *IFS answered with an earlier query's result* | Another session signed in as the same user ran a query at the same moment. Ask again. |
+| *IFS answered with an earlier query's result*, or *Another program saved / keeps saving the scratch Quick Report* | A second AI app signed in as you is running many queries. No wrong rows were shown. Ask again when it is done, and update that app's ifs-cloud-mcp if it is older than 0.3.1. |
 | *Port 47823 is in use* | Another sign-in is open, or another program uses the port. Close it — or use another port: set `"port"` for the environment in `config.json` and the same number in the IAM client's redirect URI. |
 | *… is PRODUCTION* | Production is refused unless you allow it to be read — see [Reading production](#reading-production). |
 | *Not started - PROD is production* | By design: production is only read. Make the change on CFG, UAT or DEV and deliver it as usual. |
@@ -754,10 +756,12 @@ stores nothing: the sign-in lives in memory, and there are no logs on disk.
   Lobby Designer), with one retry on IFS's "metadata outdated" error; to
   production it sends nothing but reads and the scratch Quick Report's saves
   (`prodAllows`).
-- `lib/tools.js` — the tools. Queries are saved into the scratch Quick Report
+- `lib/tools.js` — the tools. Queries take turns in the scratch Quick Report, saved
   at least a second apart: IFS versions the report's generated projection to
   the second, so two saves within one second would be answered with the first
-  query's rows. Each answer is also checked against the columns IFS derived
+  query's rows. A save carries the report's etag, and after the rows are read
+  its SQL is read back, so another program's save is noticed and the query runs
+  again. Each answer is also checked against the columns IFS derived
   from the SQL (`DataTypesAttr`). The data dictionary is never filtered on
   `base_view` or `base_table`: both are computed per LU, so filtering on them
   scans every LU (over a minute).

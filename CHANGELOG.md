@@ -4,6 +4,15 @@ Every release, newest first: what you can do now that you couldn't before,
 what changed, and what was fixed. To update, see the README's
 [Updating](README.md#updating).
 
+## 0.3.1 — 2026-12-22
+
+**Fixed**
+
+- **Queries run at the same time** no longer fail or show each other's rows,
+  also when two AI apps are open. They now run one after another.
+- **Removing an event that a configuration package holds** works now; IFS
+  refused to take the event's actions out of the package.
+
 ## 0.3.0 — 2026-12-17
 
 **Added**
