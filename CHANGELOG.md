@@ -4,6 +4,14 @@ Every release, newest first: what you can do now that you couldn't before,
 what changed, and what was fixed. To update, see the README's
 [Updating](README.md#updating).
 
+## 0.3.3 — 2026-12-23
+
+**Fixed**
+
+- **`ifs_env_events`** no longer shows the login, password and keys that a REST
+  action of an event holds. Earlier versions wrote them into the chat: if you
+  opened such an event with one, consider changing that login.
+
 ## 0.3.2 — 2026-12-23
 
 **Fixed**

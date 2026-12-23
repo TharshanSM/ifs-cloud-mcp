@@ -610,6 +610,26 @@ module.exports = async function liveTests(ok, has, lacks) {
     has(r, "SqlStatement:\n    BEGIN\n      NULL;", "the action's SQL in full");
     r = await L.events(hub, { search: "order" });
     has(r, "- CustomerOrder.C_ORDER_CHECK  enabled, modify of CUSTOMER_ORDER_TAB - Checks an order", "event search");
+    // a REST action holds its login and keys in the open, and ActionParameters holds them again
+    const rest = { EventLuName: "CustomerOrder", EventId: "C_ORDER_CHECK", ActionNumber: "2", FndEventActionType: "RestCall", ActionEnable: true, Description: "Send",
+      Method: "POST", RestEndPoint: "https://svc_url:pw-url@acme.test/in?code=code-1&x=1", Authentication: "Basic", AdditionalHeaderParams: "Accept: text/xml, X-Api-Key: key-3\nCookie: id=ck-1", QueryParams: "a=1&token=tok-1", ValidatedPayload: "{}",
+      BaseLogin: "svc_acme", BasePassword: "pw-1", AuthApiKey: "key-1", AuthAzureApiKey: "key-2", ClientId: "client-1", ClientSecret: "sec-1", TokenEndPoint: "https://token.acme.test", TokenEndPointParams: "scope=sc-1", RestResource: "res-1",
+      UserId: "user-1", RopcPassword: "pw-2", RopcTokenEndPoint: "https://ropc.acme.test", RopcTokenEndPointParams: "scope=sc-2", SomeNewApiKey: "key-4", ActionParameters: "!X\n$AUTH_OPTIONS=Authorization=Basic YWNtZQ==\n" };
+    const mail = { EventLuName: "CustomerOrder", EventId: "C_ORDER_CHECK", ActionNumber: "3", FndEventActionType: "EMail", ActionEnable: false, Description: "Tell", ToEmail: "SALES", Subject: "Order", Authentication: null, BaseLogin: null, ClientSecret: "", ActionParameters: "!X\n$TO=SALES\n" };
+    st.actions.push(rest, mail);
+    r = await L.events(hub, { event: "C_ORDER_CHECK" });
+    for (const v of ["svc_url", "pw-url", "code-1", "key-1", "key-2", "key-3", "key-4", "ck-1", "tok-1", "svc_acme", "pw-1", "pw-2", "client-1", "sec-1", "token.acme.test", "ropc.acme.test", "sc-1", "sc-2", "res-1", "user-1", "YWNtZQ"]) ok(!r.includes(v), "a REST action's login is not shown: " + v, r);
+    has(r, "RestEndPoint: https://(hidden)@acme.test/in?code=(hidden)&x=1", "its address without them");
+    has(r, "Accept: text/xml, X-Api-Key: (hidden)", "its headers without them");
+    has(r, "QueryParams: a=1&token=(hidden)", "its query without them");
+    has(r, "Authentication: Basic", "how it signs in is shown");
+    has(r, "ValidatedPayload: {}", "and what it sends");
+    ok(r.split("not shown here").length === 2, "it says once that something is not shown", r);
+    has(r, "ToEmail: SALES", "an e-mail action as before");
+    has(r, "$TO=SALES", "with its parameters");
+    r = await L.events(hub, { search: "order" });
+    ok(!r.includes("svc_acme") && r.includes("2 RestCall - Send"), "nor in a search", r);
+    st.actions.splice(st.actions.indexOf(rest), 1); st.actions.splice(st.actions.indexOf(mail), 1);
     has(r, "    1 ExecuteOnlineSQL - Check", "event search lists actions");
     has(await L.events(hub, {}), "Give lu", "events without a question");
 
