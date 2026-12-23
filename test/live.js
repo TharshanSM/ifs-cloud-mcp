@@ -246,6 +246,7 @@ function stubIfs() {
         // the columns IFS works out from the SQL - given here only for the stale-cache tests
         if (/STALE_TEST/.test(st.sql)) r.DataTypesAttr = "!QUICK_REPORT\n$FRESH_COL=STRING\n";
         else if (/EXPR_TEST/.test(st.sql)) r.DataTypesAttr = "!QUICK_REPORT\n$COUNT(*)=NUMBER\n$'A'||'B'=STRING\n";
+        else if (/LEFT_OUT_TEST/.test(st.sql)) r.DataTypesAttr = "!QUICK_REPORT\n" + (/ALONE/.test(st.sql) ? "" : "$ORDER_NO=STRING\n") + "$OBJKEY=STRING\n$OBJID=ROWID\n";
         else delete r.DataTypesAttr;
         return st.tagged ? json(res, 200, Object.assign(tag(), r)) : json(res, 204);
       }
@@ -287,6 +288,7 @@ function stubIfs() {
       // the release check: a view's columns asked for no rows, and the module register
       if (/ WHERE 1 = 0$/.test(st.sql || "")) return json(res, 200, { value: [] });
       if (/FROM module WHERE module = 'FNDBAS'/.test(st.sql || "")) return json(res, 200, { value: [{ C1_VERSION: st.release || "25.1.0" }] });
+      if (/LEFT_OUT_TEST/.test(st.sql || "")) return /ALONE/.test(st.sql) ? json(res, 400, { error: { code: "REQUEST_ERROR", message: "Malformed Request." } }) : json(res, 200, { value: [{ C1_ORDER_NO: "A1" }] });
       if (/EXPR_TEST/.test(st.sql || "")) return json(res, 200, { value: [{ C1_COUNT___: 3, C2__A____B_: "ab" }] });
       // the CSV export: awkward values, an empty answer, and an answer in two pages
       if (/CSV_TEST/.test(st.sql || "")) return json(res, 200, { value: [
@@ -799,6 +801,11 @@ module.exports = async function liveTests(ok, has, lacks) {
     reads0 = st.qrReads;
     r = await L.sql(hub, { sql: "SELECT COUNT(*), 'a' || 'b' FROM dual WHERE 'EXPR_TEST' IS NOT NULL" });
     ok(/COUNT___\t_A____B_\n3\tab/.test(r) && st.qrReads - reads0 === 1, "an unaliased expression's column name matches IFS's (COUNT(*) is COUNT___) at the first read", (st.qrReads - reads0) + " reads: " + r);
+    // columns IFS leaves out are no sign of a stale answer
+    reads0 = st.qrReads;
+    r = await L.sql(hub, { sql: "SELECT order_no, objkey, objid FROM t WHERE 'LEFT_OUT_TEST' IS NOT NULL" });
+    ok(/1 rows \(\d+ ms\):\nIFS leaves out a column named OBJID or OBJKEY\. To see it, give it another name, e\.g\. objid AS my_objid\.\nORDER_NO\nA1$/.test(r) && st.qrReads - reads0 === 1, "a column IFS leaves out is named, and the others are shown at the first read", r);
+    has(await L.sql(hub, { sql: "SELECT objkey, objid FROM t WHERE 'LEFT_OUT_TEST ALONE' IS NOT NULL" }), "IFS leaves out a column named OBJID or OBJKEY.", "... also when IFS then has no column left to answer with");
     await L.sql(hub, { sql: "SELECT 1 FROM dual", params: { COMPANY: "1% & 'x'/y" } });
     ok(st.log.some((l) => l.path === "QuickReports.svc/QuickReport_77(COMPANY='1% & ''x''/y')?$top=51"), "a value is encoded in the URL and its quotes doubled", st.log.map((l) => l.path).filter((p) => /QuickReport_77/.test(p)).pop());
 
@@ -999,6 +1006,12 @@ module.exports = async function liveTests(ok, has, lacks) {
     has(await L.lobby(hub, { title: "Orders", elements: [{ separator: "Only" }] }), "has only separators", "separators alone are not a page");
     ok(lw().length === 0, "none of that saved anything", lw().length);
 
+    // a sort column given by its number: the column itself is sent, or nothing at all
+    const sorted = (order_by) => L.lobby(hub, { title: "Sorted", elements: [{ type: "BarChart", title: "Orders by state", sql: { view: "customer_order", columns: [{ column: "objstate", name: "State" }, { column: "COUNT(*)", name: "Orders" }], group_by: "objstate", order_by } }] });
+    has(await sorted("3"), "sql.order_by 3 names no column: there are 2.", "a number past the last column");
+    await sorted("DECODE(objstate, 'a, b', 1, 2), 1 desc nulls last, 2");
+    ok(st.log.some((l) => l.method === "PATCH" && l.body && String(l.body.SqlExpression).endsWith(" ORDER BY DECODE(objstate, 'a, b', 1, 2), objstate desc nulls last, COUNT(*)")), "only a number on its own is a column");
+
     // create: dry run
     const lob = { title: "Order desk", elements: [
       { separator: "ORDERS" },
@@ -1013,7 +1026,7 @@ module.exports = async function liveTests(ok, has, lacks) {
     has(r, "test run of \"Orders by state\": 1 row(s); State=Released, Orders=20", "a chart's too");
     const tests = st.log.filter((l) => l.method === "PATCH" && l.body && / AS c1/.test(l.body.SqlExpression || "")).map((l) => l.body.SqlExpression);
     ok(tests.indexOf("SELECT COUNT(*) AS c1 FROM customer_order WHERE objstate = 'Released' AND contract = ''") >= 0, "the test SQL: WHERE stripped, $SITE$ left empty", tests.join(" || "));
-    ok(tests.indexOf("SELECT objstate AS c1, COUNT(*) AS c2 FROM customer_order GROUP BY objstate ORDER BY 2 DESC") >= 0, "a chart's test SQL", tests.join(" || "));
+    ok(tests.indexOf("SELECT objstate AS c1, COUNT(*) AS c2 FROM customer_order GROUP BY objstate ORDER BY COUNT(*) DESC") >= 0, "a chart's test SQL, the column in place of its number", tests.join(" || "));
     has(r, "POST web/server/lobby/page/data-source/save/sql/", "the plan names the calls");
     has(r, "is placed as it is", "an existing element is placed, not copied");
     has(r, "LOBBY_DEFAULT_GRANT", "it says who sees the page");
@@ -1034,7 +1047,7 @@ module.exports = async function liveTests(ok, has, lacks) {
         "the data source body", JSON.stringify(d1));
       ok(e1.keyType === "Counter" && e1.ElementType === "Counter" && e1.DataSourceId === d1.ID && e1.WebUrl === "page/CustomerOrders/List" && e1.PassFilterToWebPage === true && e1.Footer === "today" &&
         e1.ColumnMapping.MappedColumns.MappedColumn[0].Column === "COUNT(*)" && e1.Column === 0 && e1.ColumnSpan === 1 && lws[1].path === "lobby:elementinfo/" + e1.ID, "the counter body", JSON.stringify(e1));
-      ok(d2.GroupBy === "objstate" && d2.OrderBy === "2 DESC" && d2.Select.DataColumn[0].DataType === "Text" && d2.Select.DataColumn[1].DataType === "Number", "the chart's data source: keywords stripped, types by position", JSON.stringify(d2));
+      ok(d2.GroupBy === "objstate" && d2.OrderBy === "COUNT(*) DESC" && d2.Select.DataColumn[0].DataType === "Text" && d2.Select.DataColumn[1].DataType === "Number", "the chart's data source: keywords stripped, a column's number replaced by the column, types by position", JSON.stringify(d2));
       ok(e2.keyType === "BarChart" && e2.XYDataSeries.XColumn.Name === "objstate" && e2.XYDataSeries.YColumn.Name === "COUNT(*)" && e2.XYDataSeries.YColumn.DisplayName === "Orders" && e2.ColumnSpan === 2 && e2.Column === 2 && e2.Orientation === "HORIZONTAL",
         "the bar chart body", JSON.stringify(e2));
       const gs = pg.Layout.Groups.Group;

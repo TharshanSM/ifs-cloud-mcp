@@ -4,6 +4,16 @@ Every release, newest first: what you can do now that you couldn't before,
 what changed, and what was fixed. To update, see the README's
 [Updating](README.md#updating).
 
+## 0.3.2 — 2026-12-23
+
+**Fixed**
+
+- **Lobby bar charts** sorted by a column's number (`ORDER BY 2 DESC`) are sorted
+  by that column now; IFS took another one. A chart made before stays as it was
+  saved: make it again, or write the column's name in Lobby Designer.
+- **Queries** with a column OBJKEY, OBJID or OBJVERSION are answered again. IFS
+  itself leaves those columns out; the answer now says so, and what to do.
+
 ## 0.3.1 — 2026-12-22
 
 **Fixed**

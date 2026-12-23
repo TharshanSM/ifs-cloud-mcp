@@ -1,7 +1,7 @@
 {
   "name": "ifs-cloud-mcp",
   "description": "Ask Claude about your IFS Cloud data, and build custom events, custom fields, Quick Reports and lobby pages - signed in as you, with your own permissions. It never changes production. Setup: list your environments in ~/.ifs-cloud-mcp/config.json and create the IFS_Cloud_MCP sign-in client in IFS - steps at github.com/TharshanSM/ifs-cloud-mcp",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "author": {
     "name": "TharshanSM",
     "url": "https://github.com/TharshanSM"
