@@ -4,6 +4,14 @@ Every release, newest first: what you can do now that you couldn't before,
 what changed, and what was fixed. To update, see the README's
 [Updating](README.md#updating).
 
+## 0.3.4 — 2026-12-23
+
+**Fixed**
+
+- **`ifs_env_get`, `ifs_env_sql`, `ifs_env_export_csv`** and a Quick Report's test
+  run no longer show the login and keys of an event's REST action either; 0.3.3
+  hid them in `ifs_env_events` only.
+
 ## 0.3.3 — 2026-12-23
 
 **Fixed**

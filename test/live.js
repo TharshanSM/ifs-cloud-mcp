@@ -289,6 +289,7 @@ function stubIfs() {
       if (/ WHERE 1 = 0$/.test(st.sql || "")) return json(res, 200, { value: [] });
       if (/FROM module WHERE module = 'FNDBAS'/.test(st.sql || "")) return json(res, 200, { value: [{ C1_VERSION: st.release || "25.1.0" }] });
       if (/LEFT_OUT_TEST/.test(st.sql || "")) return /ALONE/.test(st.sql) ? json(res, 400, { error: { code: "REQUEST_ERROR", message: "Malformed Request." } }) : json(res, 200, { value: [{ C1_ORDER_NO: "A1" }] });
+      if (/LOGIN_TEST/.test(st.sql || "")) return json(res, 200, { value: st.loginRows });
       if (/EXPR_TEST/.test(st.sql || "")) return json(res, 200, { value: [{ C1_COUNT___: 3, C2__A____B_: "ab" }] });
       // the CSV export: awkward values, an empty answer, and an answer in two pages
       if (/CSV_TEST/.test(st.sql || "")) return json(res, 200, { value: [
@@ -629,6 +630,34 @@ module.exports = async function liveTests(ok, has, lacks) {
     has(r, "$TO=SALES", "with its parameters");
     r = await L.events(hub, { search: "order" });
     ok(!r.includes("svc_acme") && r.includes("2 RestCall - Send"), "nor in a search", r);
+    // the same in a plain read (ifs_env_get)
+    const g = await L.get(hub, { path: "EventActionHandling.svc/FndEventActions?$filter=EventLuName eq 'CustomerOrder' and EventId eq 'C_ORDER_CHECK'" });
+    for (const v of ["svc_url", "pw-url", "code-1", "key-1", "key-2", "key-3", "key-4", "ck-1", "tok-1", "svc_acme", "pw-1", "pw-2", "client-1", "sec-1", "token.acme.test", "ropc.acme.test", "sc-1", "sc-2", "res-1", "user-1", "YWNtZQ"]) ok(!g.includes(v), "a plain read does not show " + v, g);
+    has(g, '"BasePassword": "(hidden)"', "a plain read says that there is one");
+    has(g, '"RestEndPoint": "https://(hidden)@acme.test/in?code=(hidden)&x=1"', "a plain read: the address without them");
+    has(g, '"QueryParams": "a=1&token=(hidden)"', "a plain read: the query without them");
+    has(g, "$TO=SALES", "a plain read: an e-mail action as before");
+    has(g, "(the login and keys of an event's REST action are not shown; they are on the action's page in IFS)", "a plain read says so");
+    {
+      const H = (path, body) => L.hideLogins(path, body), raw = "!X\n$AUTH_OPTIONS=Authorization=Basic YWNtZQ==\n", A = "EventActionHandling.svc/FndEventActions";
+      const untouched = (path, body, what) => { const got = H(path, body); ok(!got.note && JSON.stringify(got.body) === JSON.stringify(body), "a plain read is left as it is: " + what, JSON.stringify(got)); };
+      // two other projections return the actions with the login in ActionParameters only
+      for (const p of ["AppConfigPackageHandling.svc/FndEventActions?$select=ActionParameters", "EventActionSubscriptionHandling.svc/FndEventActions", "AppConfigPackageHandling.svc/GetCustomEventActions()"]) {
+        const got = H(p, { value: [{ EventId: "C_COND", ActionParameters: raw }] });
+        ok(got.body.value[0].ActionParameters === "(hidden)" && got.body.value[0].EventId === "C_COND" && /FndEventActionType/.test(got.note), "ActionParameters without the kind of action is not shown: " + p, JSON.stringify(got));
+      }
+      ok(H("AppConfigPackageHandling.svc/AppConfigPackageItemSet?$expand=CustomEventActionRef", { value: [{ ItemName: "C_COND", CustomEventActionRef: { EventId: "C_COND", ActionParameters: raw } }] }).body.value[0].CustomEventActionRef.ActionParameters === "(hidden)", "nor one read along with another record");
+      ok(H("X.svc/Y", { value: [{ FndEventActionType: "RestCall", ClientSecret: "sec-1", UserId: "me-1" }] }).body.value[0].ClientSecret === "(hidden)", "nor in a projection not known here");
+      ok(H(A + "?$select=ClientSecret,UserId", { value: [{ ClientSecret: "sec-1", UserId: "me-1" }] }).body.value[0].UserId === "(hidden)", "nor with those fields alone");
+      for (const [p, b] of [["/BasePassword", { value: "pw-1" }], ["/BasePassword/$value", "pw-1"], ["/RestEndPoint", { value: "https://me:pw-1@acme.test" }]]) { const got = H(A + "(EventLuName='CustomerOrder',EventId='C_COND',ActionNumber='8')" + p, b); ok(!JSON.stringify(got).includes("pw-1") && !!got.note, "nor one field on its own: " + p, JSON.stringify(got)); }
+      ok(H(A, { value: [{ FndEventActionType: "RestCall", SomeNewApiKey: "key-2", Authentication: "Basic", ValidatedPayload: "{}" }] }).body.value[0].SomeNewApiKey === "(hidden)", "nor a field not known here");
+      untouched(A, { value: [{ FndEventActionType: "RestCall", ActionNumber: "8", Authentication: "Basic", ValidatedPayload: "{}", BasePassword: null, ClientSecret: "", RestEndPoint: "https://acme.test/in?x=1" }] }, "a REST action without a login");
+      untouched(A, { value: [{ FndEventActionType: "EMail", ToEmail: "SALES", ActionParameters: "!X\n$TO=SALES\n" }, { FndEventActionType: "ExecuteOnlineSQL", SqlStatement: "BEGIN NULL; END;", ActionParameters: "!X\n" }] }, "the other kinds of action");
+      untouched("EventActionHandling.svc/FndUsers", { value: [{ Identity: "ALAIN", UserId: "ALAIN" }] }, "users read through the same projection");
+      untouched("UserHandling.svc/UserSet", { value: [{ UserId: "ALAIN", ClientId: "A", AuthorizeCode: "7", SessionId: "1", Code: "X", Url: "https://acme.test/?code=1" }] }, "any other record");
+      untouched("X.svc/$metadata", "<edmx/>", "a text");
+      untouched("X.svc/Y", null, "nothing");
+    }
     st.actions.splice(st.actions.indexOf(rest), 1); st.actions.splice(st.actions.indexOf(mail), 1);
     has(r, "    1 ExecuteOnlineSQL - Check", "event search lists actions");
     has(await L.events(hub, {}), "Give lu", "events without a question");
@@ -990,6 +1019,42 @@ module.exports = async function liveTests(ok, has, lacks) {
     st.outdated = 4;   // each read is sent twice (lib/client.js)
     r = await L.quickReport(hub, { title: "Lag check three", sql: "SELECT order_no FROM customer_order", apply: true });
     ok(/test run: it answers/.test(r) && st.outdated === 0, "metadata IFS calls outdated after a save is read again too", r);
+
+    // ---- a REST action's login in the rows of a query, a CSV file, a Quick Report's test run and a plain read
+    {
+      const nl = "\r\n", msg = ["!FNDSER.EVENT_ACTION_PARAM", "$SENDER=REST1", "$END_POINT=https://me:pw-1@acme.test/in?code=key-1&x=1", "$AUTH_METHOD=Basic", "$AUTH_OPTIONS=Authorization=Basic bG9naW4t", "-cGFydC0y", "$ADDITIONAL_HEADER_PARAM=Accept: text/xml, X-Api-Key: key-2", "$QUERY_PARAMS=a=1&token=key-3", "$REST_MESSAGE={}", ""].join(nl);
+      const alone = "Authorization=ClientCredentials client_id:id-1 client_secret:c2Vj" + nl + "cmV0 endpoint:https://t.acme.test";
+      const sql = "SELECT action_parameters FROM fnd_event_action WHERE 'LOGIN_TEST' IS NOT NULL", secrets = ["pw-1", "key-1", "key-2", "key-3", "bG9naW4t", "cGFydC0y", "id-1", "c2Vj", "cmV0", "t.acme.test"];
+      const NOTE = "(the login and keys of an event's REST action are ", clean = (text, what) => { for (const v of secrets) ok(!text.includes(v), what + " does not show " + v, text); };
+      st.loginRows = [{ C1_ACTION_PARAMETERS: msg, C2_FOUND: alone, C3_NO: 7 }, { C1_ACTION_PARAMETERS: msg.replace(/[\r\n]+/g, " "), C2_FOUND: "AUTH_OPTIONS=" + alone, C3_NO: 8 }];
+      r = await L.sql(hub, { sql });
+      clean(r, "a query");
+      has(r, NOTE + "not shown; they are on the action's page in IFS)", "a query says so");
+      const shown = "$END_POINT=https://(hidden)@acme.test/in?code=(hidden)&x=1 $AUTH_METHOD=Basic $AUTH_OPTIONS=(hidden) $ADDITIONAL_HEADER_PARAM=Accept: text/xml, X-Api-Key: (hidden) $QUERY_PARAMS=a=1&token=(hidden) $REST_MESSAGE={}";
+      ok(r.split(shown).length === 3, "a query: the rest is shown, on lines or on one", r);
+      has(r, "Authorization=ClientCredentials (hidden)\t7", "a query: the login on its own");
+      const fsx = require("fs"), dirx = fsx.mkdtempSync(require("path").join(require("os").tmpdir(), "ifs-login-")), file = require("path").join(dirx, "a.csv");
+      try {
+        r = await L.exportCsv(hub, { sql, csv_file: file });
+        clean(r + fsx.readFileSync(file, "utf8"), "a CSV file");
+        has(r, NOTE + "hidden in the file; they are on the action's page in IFS)", "a CSV file: it says so");
+        ok(fsx.readFileSync(file, "utf8").includes("$AUTH_OPTIONS=(hidden)\r\n$ADDITIONAL_HEADER_PARAM="), "a CSV file: the rest is kept", fsx.readFileSync(file, "utf8"));
+      } finally { fsx.rmSync(dirx, { recursive: true, force: true }); }
+      st.loginRows = [{ C1_FOUND: "Authorization=Basic bG9naW4t" }];
+      r = await L.quickReport(hub, { title: "Login check", sql, apply: true });
+      has(r, "Authorization=Basic (hidden)", "a Quick Report's test run");
+      clean(r, "a Quick Report's test run");
+      has(r, NOTE + "not shown", "a Quick Report's test run says so");
+      st.sql = sql; st.loginRows = [{ C1_ACTION_PARAMETERS: msg, C2_FOUND: alone }];
+      r = await L.get(hub, { path: "QuickReports.svc/QuickReport_77()" });
+      clean(r, "a plain read of a Quick Report");
+      has(r, NOTE + "not shown", "a plain read of a Quick Report says so");
+      // what is no login stays as it is
+      const plain = ["$AUTH_OPTIONS=" + nl + "$END_POINT=https://acme.test/in?x=1", "  Set_Clob_Attribute(param_, 'AUTH_OPTIONS', 'Authorization=Basic ');", "Authorization: see the manual", "Authorization=Yes", "$TO=SALES" + nl + "$URL=https://acme.test/?id=1", "x?code=1&token=2", "WHERE action_parameters LIKE '%AUTH_OPTIONS=%'"];
+      st.loginRows = plain.map((t) => ({ C1_T: t }));
+      r = await L.sql(hub, { sql });
+      ok(!r.includes(NOTE) && !r.includes("(hidden)") && plain.every((t) => r.includes(t.replace(/\s+/g, " ").trim())), "a text without a login is left as it is", r);
+    }
 
     // ---- lobbies
     const lw = () => st.log.filter((l) => l.path.startsWith("lobby:") && l.method !== "GET");
