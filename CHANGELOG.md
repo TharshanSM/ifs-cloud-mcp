@@ -4,6 +4,18 @@ Every release, newest first: what you can do now that you couldn't before,
 what changed, and what was fixed. To update, see the README's
 [Updating](README.md#updating).
 
+## 0.3.5 — 2026-12-24
+
+**Fixed**
+
+- **Fewer sign-in tabs**: a short network break while a sign-in is renewed, or
+  several calls at the same time, no longer throws the sign-in away. The browser
+  opens again only when IFS has ended it.
+- **Signing in when IFS does not answer for a moment**: it is asked once more,
+  and then the message says the real reason.
+- **`"realm"` in `config.json`** is used when IFS names no realm, as the message
+  says.
+
 ## 0.3.4 — 2026-12-23
 
 **Fixed**

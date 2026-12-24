@@ -13,6 +13,8 @@ const path = require("path");
 const HOME = path.resolve(__dirname, "..");
 const { checkHost, envFromHost } = require(path.join(HOME, "lib/hosts"));
 const { Hub, call, errText } = require(path.join(HOME, "lib/client"));
+const { Session } = require(path.join(HOME, "lib/auth"));
+const { Response, ReadableStream } = globalThis;
 const tools = require(path.join(HOME, "lib/tools"));
 const A = require("./access");
 // Every tool function the tests call, live and admin.
@@ -524,6 +526,97 @@ module.exports = async function liveTests(ok, has, lacks) {
     const again = await fetch(qcb);
     has(await again.text(), "This sign-in is over. Ask your AI assistant to sign in to CFG again.", "and a reload says it is over");
     ok((await fetch(st.callbackUrl).catch(() => ({ status: "refused" }))).status === "refused", "a new sign-in closed the earlier one's lingering listener");
+
+    {
+      // ---- IFS's sign-in details: asked once more when IFS does not answer, and then what was wrong is said
+      const O = "https://acme-cfg.ifs.cloud", I = O + "/auth/realms/acme", OLD = "/auth/realms/", NEW = "/realms/";
+      const reply = (status, body, headers) => new Response(body || "", { status, headers: headers || {} });
+      const doc = (issuer) => reply(200, JSON.stringify({ issuer, authorization_endpoint: issuer + "/a", token_endpoint: issuer + "/t" }));
+      const named = () => reply(401, "", { "www-authenticate": "Bearer realm=\"x@" + I + "/\"" }), off = () => { throw Object.assign(new TypeError("fetch failed"), { cause: new Error("connect ETIMEDOUT") }); };
+      // gate: what the projections answer; page(prefix, try): what is at the realm's address there
+      const details = async (gate, page, realm) => {
+        let round = 0; const asked = [];
+        const s = new Session({ name: "CFG", host: "acme-cfg.ifs.cloud", origin: O, realm }, { waits: { retry: 7 }, fetch: async (u) => {
+          if (u.endsWith("/projection/v1/")) { round++; asked.push("gate"); return gate(round); }
+          const p = u.includes(OLD) ? OLD : NEW; asked.push(p); return page(p, round);
+        } });
+        const real = globalThis.setTimeout, paused = [];
+        globalThis.setTimeout = (f, ms, ...rest) => { if (ms === 7) paused.push(ms); return real(f, ms, ...rest); };   // others set timers too
+        try { const o = await s.discover(); return { found: o.issuer, asked, paused, kept: s.oidc === o }; } catch (e) { return { why: e.message, asked, paused }; } finally { globalThis.setTimeout = real; }
+      };
+      const TWICE = " (tried twice). Try again in a minute; if it stays, see whether IFS opens in the browser.", JUST_NOW = "acme-cfg.ifs.cloud does not give its sign-in details just now: ";
+      let d = await details(named, (p) => (p === OLD ? doc(I) : reply(404)));
+      ok(d.found === I && d.kept && d.asked.join() === "gate," + OLD && !d.paused.length, "found at once: nothing is asked again", JSON.stringify(d));
+      d = await details(named, (p) => (p === NEW ? doc(O + "/realms/acme") : reply(404)));
+      ok(d.found === O + "/realms/acme" && d.asked.join() === ["gate", OLD, NEW].join() && !d.paused.length, "a newer sign-in server has it at the other address", JSON.stringify(d));
+      for (const [what, first] of [["HTTP 503", () => reply(503)], ["HTTP 429", () => reply(429)], ["no answer", off], ["an answer that breaks off", () => reply(200, new ReadableStream({ start(c) { c.error(new Error("terminated")); } }))]]) {
+        d = await details(named, (p, round) => (round === 1 ? first() : p === OLD ? doc(I) : reply(404)));
+        ok(d.found === I && d.paused.join() === "7", what + " the first time: asked once more after a pause", JSON.stringify(d));
+      }
+      d = await details((round) => (round === 1 ? off() : named()), () => doc(I));
+      ok(d.found === I && d.paused.join() === "7", "also when the first address does not answer", JSON.stringify(d));
+      d = await details(off, () => doc(I));
+      ok(d.why === "Cannot reach acme-cfg.ifs.cloud: connect ETIMEDOUT" + TWICE && d.asked.join() === "gate,gate", "IFS cannot be reached: said, after two tries", JSON.stringify(d));
+      d = await details(named, off);
+      ok(d.why === "Cannot reach acme-cfg.ifs.cloud: connect ETIMEDOUT" + TWICE && d.asked.join() === ["gate", OLD, "gate", OLD].join(), "nor a moment later, and the second address is not waited for", JSON.stringify(d));
+      d = await details(named, (p) => reply(p === OLD ? 503 : 404));
+      ok(d.why === JUST_NOW + "HTTP 503" + TWICE, "IFS is busy or starting: its answer is said, not that the realm is wrong", d.why);
+      d = await details(() => reply(502), () => reply(404));
+      ok(d.why === JUST_NOW + "HTTP 502" + TWICE, "also at the first address", d.why);
+      d = await details(named, (p) => (p === OLD ? reply(200, "<html>") : doc(I)));
+      ok(d.why === "Realm acme on acme-cfg.ifs.cloud has no sign-in details (/auth/realms/ no sign-in details in the answer, /realms/ details of another realm)." && !d.paused.length, "what each address gave, and no second try", JSON.stringify(d));
+      d = await details(() => reply(401), () => doc(I));
+      ok(d.why === "acme-cfg.ifs.cloud did not name its sign-in realm (HTTP 401, no realm in WWW-Authenticate). Set \"realm\" for CFG in config.json." && d.asked.join() === "gate", "IFS names no realm", JSON.stringify(d));
+      d = await details(() => reply(401), (p) => (p === OLD ? doc(I) : reply(404)), "acme");
+      ok(d.found === I, "the one of config.json is used then", JSON.stringify(d));
+      d = await details(() => reply(401), () => reply(404), "acem");
+      ok(d.why === "Realm acem on acme-cfg.ifs.cloud has no sign-in details (/auth/realms/ HTTP 404, /realms/ HTTP 404). Its name comes from \"realm\" for CFG in config.json.", "and a wrong one there is said", d.why);
+      d = await details(named, () => reply(200, JSON.stringify({ issuer: I, authorization_endpoint: I + "/a", token_endpoint: "https://elsewhere.test/t" })));
+      ok(d.why === "The discovery document's token_endpoint is on https://elsewhere.test, not " + O + " - refusing it.", "an address on another host is refused", d.why);
+
+      // ---- a sign-in is renewed without the browser: kept while IFS does not answer, given up only when IFS refuses
+      const fresh = (n) => reply(200, JSON.stringify({ access_token: "new-" + n, refresh_token: "r-" + n, expires_in: 300 }));
+      const renewal = async (answers, calls) => {
+        let tabs = 0; const asked = [], paused = [];
+        const s = new Session({ name: "CFG", host: "acme-cfg.ifs.cloud", origin: O, clientId: "IFS_Cloud_MCP", port: 0 }, { waits: { first: 60, next: 60, retry: 7 }, openBrowser: () => { tabs++; },
+          fetch: async (u, o) => { asked.push(new URLSearchParams(o.body).get("refresh_token")); const a = answers[Math.min(asked.length, answers.length) - 1], n = asked.length; await null; return a(n); } });
+        s.oidc = { realm: "acme", issuer: I, authUrl: I + "/a", tokenUrl: I + "/t" };
+        s.tok = { access: "old", refresh: "r-0", exp: 0, until: null, user: "TESTER" };
+        const real = globalThis.setTimeout;
+        globalThis.setTimeout = (f, ms, ...rest) => { if (ms === 7) paused.push(ms); return real(f, ms, ...rest); };
+        let got;
+        try { got = await Promise.all(Array.from({ length: calls || 1 }, () => s.token().catch((x) => x.message))); } finally { globalThis.setTimeout = real; }
+        if (s.pending) {   // the person cancels it: its listener closes
+          const at = new URL(s.pending.url), back = new URL(at.searchParams.get("redirect_uri"));
+          back.searchParams.set("state", at.searchParams.get("state")); back.searchParams.set("error", "access_denied");
+          await (await fetch(back)).text();
+        }
+        const next = async (answer) => { s.io.fetch = answer; return s.token().catch((x) => x.message); };
+        return { got, tabs, asked, paused: paused.length, kept: !!s.tok, s, next };
+      };
+      const said = (x) => JSON.stringify([x.got, x.tabs, x.asked, x.paused, x.kept]);
+      let n = await renewal([fresh]);
+      ok(n.got[0] === "new-1" && !n.tabs && !n.paused && n.asked.join() === "r-0" && !!n.s.tok && n.s.tok.refresh === "r-1", "renewed at once", said(n));
+      for (const [what, first] of [["no answer", off], ["HTTP 503", () => reply(503)], ["a page that is no token", () => reply(200, "<html>")]]) {
+        n = await renewal([first, fresh]);
+        ok(n.got[0] === "new-2" && !n.tabs && n.paused === 1, what + " once while renewing: asked again, and no sign-in tab", said(n));
+      }
+      n = await renewal([off]);
+      ok(n.got[0] === "Cannot renew the sign-in to CFG just now: no answer from acme-cfg.ifs.cloud (connect ETIMEDOUT), tried twice. The sign-in is kept: try again in a minute." && !n.tabs && n.kept && n.asked.length === 2, "still no answer: said, without a tab", said(n));
+      ok(await n.next(async () => fresh(9)) === "new-9", "and the next call renews the sign-in that was kept");
+      n = await renewal([() => reply(502)]);
+      ok(n.got[0] === "Cannot renew the sign-in to CFG just now: HTTP 502, tried twice. The sign-in is kept: try again in a minute." && !n.tabs && n.kept, "the same when IFS says that it is busy", said(n));
+      n = await renewal([() => reply(400, "{\"error\":\"invalid_grant\"}")]);
+      ok(/^Waiting for the sign-in to CFG in your browser/.test(n.got[0]) && n.tabs === 1 && !n.paused && !n.kept && n.asked.length === 1, "IFS refuses: the sign-in opens, once", said(n));
+      n = await renewal([off, () => reply(400)]);
+      ok(n.tabs === 1 && !n.kept && n.asked.length === 2, "also when it refuses the second time", said(n));
+      n = await renewal([fresh, () => reply(400)], 3);
+      ok(n.got.join() === "new-1,new-1,new-1" && n.asked.join() === "r-0" && !n.tabs, "calls side by side share one renewal: IFS may take a refresh token once", said(n));
+      if (n.s.tok) n.s.tok.exp = 0;
+      ok(await n.next(async (u, o) => (new URLSearchParams(o.body).get("refresh_token") === "r-1" ? fresh(2) : reply(400))) === "new-2", "and the next renewal is a new one, with the newer token");
+      n = await renewal([() => reply(400)], 3);
+      ok(n.tabs === 1 && n.asked.length === 1, "refused for calls side by side: one tab", said(n));
+    }
 
     // ---- which browser a sign-in opens, and the address without one
     const opened = [];
