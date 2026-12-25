@@ -4,6 +4,18 @@ Every release, newest first: what you can do now that you couldn't before,
 what changed, and what was fixed. To update, see the README's
 [Updating](README.md#updating).
 
+## 0.3.6 — 2026-12-25
+
+**Fixed**
+
+- **Passwords and keys are hidden in what is read**: `ifs_env_get`,
+  `ifs_env_sql`, the files of `ifs_env_export_csv` and test runs give "(hidden)"
+  for one, such as a routing address's `ApiKey`. Earlier versions showed them:
+  if you read one that way, consider changing it.
+- **In the history log and in settings too**, where one field names it and
+  another has it, as `COLUMN_NAME` with `OLD_VALUE` and `NEW_VALUE`.
+- **What IFS has encrypted is hidden**, whatever its field is called.
+
 ## 0.3.5 — 2026-12-24
 
 **Fixed**

@@ -508,9 +508,9 @@ You talk; the assistant picks these. Listed here for reference.
 | `ifs_env_check` | The environment's IFS release, and for each tool whether everything it calls is there and granted to you; ends with text to report what is missing |
 | `ifs_env_describe` | IFS's own data dictionary: an LU's base view, table and package, its other views, and every column with its prompt, flags (key, mandatory, insertable, updatable, LOV), the table column behind it, references and enumerations. Search LUs by name or prompt. Columns of custom-field (`_CFT`) tables |
 | `ifs_env_navigator` | Finds a screen by its menu label: the menu path, page, projection, whether you may open it, and a link |
-| `ifs_env_sql` | Runs a read-only `SELECT` / `WITH` query (up to 1,000 rows), with `&NAME` parameters |
+| `ifs_env_sql` | Runs a read-only `SELECT` / `WITH` query (up to 1,000 rows), with `&NAME` parameters. Passwords and keys are shown as `(hidden)` |
 | `ifs_env_export_csv` | The same query, its rows (up to 100,000) written to a CSV file on your PC instead of into the conversation |
-| `ifs_env_get` | Any read of a projection (`<Projection>.svc/…`), e.g. a record, a background job, an application message |
+| `ifs_env_get` | Any read of a projection (`<Projection>.svc/…`), e.g. a record, a background job, an application message. Passwords and keys are shown as `(hidden)` |
 | `ifs_env_events` | Custom and application events: one in full (table, triggers, NEW/OLD parameters, every action with its SQL), all events on an LU, or a search |
 | `ifs_env_create_event` | **Write:** a custom event with NEW/OLD parameters and an Execute Online SQL action; or parameters or an action added to an existing event |
 | `ifs_env_set_action` | **Write:** one event action's SQL, enabled flag or description — the dry run shows the lines that change |
@@ -739,8 +739,13 @@ opens — goes into the conversation with the AI model, like anything else you
 show it. Follow the customer's data policy: prefer non-production environments
 with test or masked data, allow production only with the customer's
 agreement, and ask for what the question needs — or export
-the rows to a CSV file, which keeps them out of the conversation. This server
-stores nothing: the sign-in lives in memory, and there are no logs on disk.
+the rows to a CSV file, which keeps them out of the conversation. A password or
+key is given as `(hidden)` in both. It is known by the name of its field or
+column, or by the name beside it, as in the history log and in settings; one
+that nothing names, such as a key in a note, is shown.
+
+This server stores nothing: the sign-in lives in memory, and there are no logs
+on disk.
 
 ## Development
 
@@ -765,7 +770,8 @@ stores nothing: the sign-in lives in memory, and there are no logs on disk.
   from the SQL (`DataTypesAttr`). The data dictionary is never filtered on
   `base_view` or `base_table`: both are computed per LU, so filtering on them
   scans every LU (over a minute).
-  `lib/config.js` — environments from
+  `lib/secrets.js` — which fields are passwords or keys, and what is shown in
+  their place. `lib/config.js` — environments from
   `IFS_ENVIRONMENTS` or `config.json`. `server.js` — the MCP protocol (stdio,
   JSON-RPC 2.0) and the tool schemas.
 - `lib/admin.js` (ACPs, workflows), `lib/permissions.js`,

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 // node test/run.js - the config, every live and admin tool against a stub IFS
-// Cloud on 127.0.0.1 (test/live.js, test/describe.js, test/access.js), the
+// Cloud on 127.0.0.1 (test/live.js, describe.js, access.js, secrets.js), the
 // source tools against made-up source (test/source.js, check.js, client.js),
 // then MCP over stdio to server.js - with the default tools, and with every
 // group and two add-ons. Every name and value in the tests is made up; nothing

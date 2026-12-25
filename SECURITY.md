@@ -29,7 +29,7 @@ reach further than it says, for example:
 - It signs in as the user, through IFS's own login (OAuth authorization code
   with PKCE, no client secret), and can do only what that user can do in IFS.
 - Tokens live in the server's memory only; nothing is written to disk except
-  a CSV file the user names.
+  a CSV file the user names, without the passwords and keys a query returns.
 - Production hosts are refused before anything is sent, unless the user
   allows one - and then only reads reach it.
 - Every write is a dry run unless `apply` is true; a read-only environment

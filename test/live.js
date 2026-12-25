@@ -105,6 +105,8 @@ function stubIfs() {
     if (m === "GET" && p.startsWith("Flaky.svc/")) { if (st.flaky-- > 0) return json(res, 500, { error: { code: "MI_MODIFIED_ERROR", message: "Cached Service metadata is outdated" } }); return json(res, 200, { value: [{ A: 1 }] }); }
     if (m === "GET" && p.startsWith("Widgets.svc/WidgetSet")) return json(res, 200, { "@odata.context": "x", "@odata.nextLink": "Widgets.svc/WidgetSet?$skip=2", value: [{ "@odata.etag": "W/1", WidgetNo: "W1" }, { "@odata.etag": "W/2", WidgetNo: "W2" }] });
 
+    if (m === "GET" && st.reads && p in st.reads) return json(res, 200, st.reads[p]);   // any other read a test wants answered
+
     // events
     if ((x = /^CustomEventHandling\.svc\/FndEvents\(EventLuName='([^']*)',EventId='([^']*)'\)(\/DictionarySysColumnsArray)?/.exec(p)) && m === "GET") {
       const e = evOf(x[1], x[2]);
@@ -225,7 +227,7 @@ function stubIfs() {
       const r = st.reports[x[1]];
       if (!r) return json(res, 404, { error: { code: "DATABASE_ERROR", message: "The Quick Report does not exist." } });
       const tag = () => qrTag(r);
-      if (m === "GET") return json(res, 200, Object.assign(tag(), r));
+      if (m === "GET") return st.noReadBack && st.noReadBack === r.Description ? json(res, 503, { error: { code: "DOWN", message: "Not now." } }) : json(res, 200, Object.assign(tag(), r));
       if (m === "DELETE") {
         if (r.inPackage) return json(res, 500, { error: { code: "DATABASE_ERROR", message: "ORA-20110: QuickReport.ITEM_CONNECTED_TO_PKG: The Quick Report cannot be deleted, unless removed from the package \"" + r.inPackage + "\"." } });
         delete st.reports[x[1]];
@@ -731,6 +733,7 @@ module.exports = async function liveTests(ok, has, lacks) {
     has(g, '"QueryParams": "a=1&token=(hidden)"', "a plain read: the query without them");
     has(g, "$TO=SALES", "a plain read: an e-mail action as before");
     has(g, "(the login and keys of an event's REST action are not shown; they are on the action's page in IFS)", "a plain read says so");
+    lacks(g, "(hidden) stands for", "a plain read says it once");
     {
       const H = (path, body) => L.hideLogins(path, body), raw = "!X\n$AUTH_OPTIONS=Authorization=Basic YWNtZQ==\n", A = "EventActionHandling.svc/FndEventActions";
       const untouched = (path, body, what) => { const got = H(path, body); ok(!got.note && JSON.stringify(got.body) === JSON.stringify(body), "a plain read is left as it is: " + what, JSON.stringify(got)); };
@@ -742,12 +745,13 @@ module.exports = async function liveTests(ok, has, lacks) {
       ok(H("AppConfigPackageHandling.svc/AppConfigPackageItemSet?$expand=CustomEventActionRef", { value: [{ ItemName: "C_COND", CustomEventActionRef: { EventId: "C_COND", ActionParameters: raw } }] }).body.value[0].CustomEventActionRef.ActionParameters === "(hidden)", "nor one read along with another record");
       ok(H("X.svc/Y", { value: [{ FndEventActionType: "RestCall", ClientSecret: "sec-1", UserId: "me-1" }] }).body.value[0].ClientSecret === "(hidden)", "nor in a projection not known here");
       ok(H(A + "?$select=ClientSecret,UserId", { value: [{ ClientSecret: "sec-1", UserId: "me-1" }] }).body.value[0].UserId === "(hidden)", "nor with those fields alone");
-      for (const [p, b] of [["/BasePassword", { value: "pw-1" }], ["/BasePassword/$value", "pw-1"], ["/RestEndPoint", { value: "https://me:pw-1@acme.test" }]]) { const got = H(A + "(EventLuName='CustomerOrder',EventId='C_COND',ActionNumber='8')" + p, b); ok(!JSON.stringify(got).includes("pw-1") && !!got.note, "nor one field on its own: " + p, JSON.stringify(got)); }
+      for (const [p, b] of [["/BasePassword", { value: "pw-1" }], ["/BasePassword/$value", "pw-1"], ["/RestEndPoint", { value: "https://me:pw-1@acme.test" }], ["/BaseLogin", { value: "pw-1" }], ["/ActionParameters/$value", "!X pw-1"]]) { const got = H(A + "(EventLuName='CustomerOrder',EventId='C_COND',ActionNumber='8')" + p, b); ok(!JSON.stringify(got).includes("pw-1") && !!got.note, "nor one field on its own: " + p, JSON.stringify(got)); }
       ok(H(A, { value: [{ FndEventActionType: "RestCall", SomeNewApiKey: "key-2", Authentication: "Basic", ValidatedPayload: "{}" }] }).body.value[0].SomeNewApiKey === "(hidden)", "nor a field not known here");
       untouched(A, { value: [{ FndEventActionType: "RestCall", ActionNumber: "8", Authentication: "Basic", ValidatedPayload: "{}", BasePassword: null, ClientSecret: "", RestEndPoint: "https://acme.test/in?x=1" }] }, "a REST action without a login");
       untouched(A, { value: [{ FndEventActionType: "EMail", ToEmail: "SALES", ActionParameters: "!X\n$TO=SALES\n" }, { FndEventActionType: "ExecuteOnlineSQL", SqlStatement: "BEGIN NULL; END;", ActionParameters: "!X\n" }] }, "the other kinds of action");
       untouched("EventActionHandling.svc/FndUsers", { value: [{ Identity: "ALAIN", UserId: "ALAIN" }] }, "users read through the same projection");
-      untouched("UserHandling.svc/UserSet", { value: [{ UserId: "ALAIN", ClientId: "A", AuthorizeCode: "7", SessionId: "1", Code: "X", Url: "https://acme.test/?code=1" }] }, "any other record");
+      untouched("UserHandling.svc/UserSet", { value: [{ UserId: "ALAIN", ClientId: "A", AuthorizeCode: "7", SessionId: "1", Code: "X", Url: "https://acme.test/?id=1" }] }, "any other record");
+      untouched("UserHandling.svc/UserSet(Identity='ALAIN')/UserId", { value: "ALAIN" }, "one field of any other record");
       untouched("X.svc/$metadata", "<edmx/>", "a text");
       untouched("X.svc/Y", null, "nothing");
     }
@@ -1148,6 +1152,9 @@ module.exports = async function liveTests(ok, has, lacks) {
       r = await L.sql(hub, { sql });
       ok(!r.includes(NOTE) && !r.includes("(hidden)") && plain.every((t) => r.includes(t.replace(/\s+/g, " ").trim())), "a text without a login is left as it is", r);
     }
+
+    // ---- passwords and keys in what is read
+    await require("./secrets")(ok, has, lacks, { st, hub, L });
 
     // ---- lobbies
     const lw = () => st.log.filter((l) => l.path.startsWith("lobby:") && l.method !== "GET");
