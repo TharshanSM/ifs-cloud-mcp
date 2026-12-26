@@ -741,8 +741,11 @@ with test or masked data, allow production only with the customer's
 agreement, and ask for what the question needs — or export
 the rows to a CSV file, which keeps them out of the conversation. A password or
 key is given as `(hidden)` in both. It is known by the name of its field or
-column, or by the name beside it, as in the history log and in settings; one
-that nothing names, such as a key in a note, is shown.
+column, by its name inside XML, JSON and web addresses, also in the middle of a
+text such as an error, or by the name beside it, as in the history log and in
+settings. One that nothing names, such as a key in a note, is shown; and the
+tools for events, Quick Reports and lobbies show their SQL as it is, so that you
+can change it.
 
 This server stores nothing: the sign-in lives in memory, and there are no logs
 on disk.

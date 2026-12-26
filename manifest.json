@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "ifs-cloud-mcp",
   "display_name": "ifs-cloud-mcp (IFS Cloud consultant tools)",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "description": "Custom events, custom fields, Quick Reports, lobby pages, screen search and read-only queries in IFS Cloud, as you. It never changes production.",
   "long_description": "An MCP server for IFS Cloud technical consultants. Claude works in your IFS Cloud environments as you - with your own sign-in and permissions - and never changes production (it reads production only if you allow it).\n\n- **Answer functional questions**: look up any LU, view or table in IFS's own data dictionary, find a screen and its menu path, run read-only SQL, export rows to CSV.\n- **Build configuration**: custom events with Execute Online SQL actions, custom fields, Quick Reports and lobby pages.\n- **More, when you want it**: configuration packages, workflows, permissions and page configurations (the Tool groups setting), and exact lookups in your own IFS source checkout (see the README).\n- **Every change is a dry run first**: you see each call it would make; nothing is written until you say so. Mark an environment read-only and nothing is written there at all.\n\nSetup: one IAM client per environment (see the README), then enter your environments' host names in the settings below.\n\nNot affiliated with or endorsed by IFS.",
   "author": {

@@ -4,6 +4,20 @@ Every release, newest first: what you can do now that you couldn't before,
 what changed, and what was fixed. To update, see the README's
 [Updating](README.md#updating).
 
+## 0.3.7 — 2026-12-26
+
+**Fixed**
+
+- **Passwords and keys inside XML and JSON are hidden**, as in the text of an
+  integration message, its headers and its address: `ifs_env_get`,
+  `ifs_env_sql`, the files of `ifs_env_export_csv` and test runs give
+  "(hidden)" for them too. Earlier versions showed them: if you read one that
+  way, consider changing it.
+- **Keys and logins in a web address** are hidden wherever it stands in a text,
+  such as an error.
+- **SQL with such a "(hidden)" in it** is refused for an event and a Quick
+  Report: it would take the real key's place.
+
 ## 0.3.6 — 2026-12-25
 
 **Fixed**

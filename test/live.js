@@ -1147,14 +1147,14 @@ module.exports = async function liveTests(ok, has, lacks) {
       clean(r, "a plain read of a Quick Report");
       has(r, NOTE + "not shown", "a plain read of a Quick Report says so");
       // what is no login stays as it is
-      const plain = ["$AUTH_OPTIONS=" + nl + "$END_POINT=https://acme.test/in?x=1", "  Set_Clob_Attribute(param_, 'AUTH_OPTIONS', 'Authorization=Basic ');", "Authorization: see the manual", "Authorization=Yes", "$TO=SALES" + nl + "$URL=https://acme.test/?id=1", "x?code=1&token=2", "WHERE action_parameters LIKE '%AUTH_OPTIONS=%'"];
+      const plain = ["$AUTH_OPTIONS=" + nl + "$END_POINT=https://acme.test/in?x=1", "  Set_Clob_Attribute(param_, 'AUTH_OPTIONS', 'Authorization=Basic ');", "Authorization: see the manual", "Authorization=Yes", "$TO=SALES" + nl + "$URL=https://acme.test/?id=1", "x?id=1&view=2", "WHERE action_parameters LIKE '%AUTH_OPTIONS=%'"];
       st.loginRows = plain.map((t) => ({ C1_T: t }));
       r = await L.sql(hub, { sql });
       ok(!r.includes(NOTE) && !r.includes("(hidden)") && plain.every((t) => r.includes(t.replace(/\s+/g, " ").trim())), "a text without a login is left as it is", r);
     }
 
     // ---- passwords and keys in what is read
-    await require("./secrets")(ok, has, lacks, { st, hub, L });
+    await require("./secrets")(ok, has, lacks, { st, hub, L, writes });
 
     // ---- lobbies
     const lw = () => st.log.filter((l) => l.path.startsWith("lobby:") && l.method !== "GET");

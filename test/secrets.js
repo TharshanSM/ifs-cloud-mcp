@@ -7,10 +7,10 @@ const os = require("os");
 const path = require("path");
 
 const HOME = path.resolve(__dirname, "..");
-const { hide, valuesOf } = require(path.join(HOME, "lib/secrets"));
+const { hide, isHidden, valuesOf } = require(path.join(HOME, "lib/secrets"));
 const { hideLogins, hideInRows } = require(path.join(HOME, "lib/tools"));
 
-module.exports = async (ok, has, lacks, { st, hub, L }) => {
+module.exports = async (ok, has, lacks, { st, hub, L, writes }) => {
   // ---- which fields, by the names IFS has
   const shows = (list, v) => list.filter((n) => hide(n, v) !== "(hidden)"), V = "x1y2", H = "(hidden)";
   const NAMES = ["Password", "LocationPassword", "PasswordVertex", "Cf_Passwd", "Cf_Pwd", "PassPhrase", "PASS_PHRASE", "ClientSecret", "SenderSharedSecret", "Credential", "ApiKey", "API_KEY", "Api Key", "EncryptionKey", "PrivateKey", "PrvkeyContent", "SharedKey",
@@ -25,8 +25,8 @@ module.exports = async (ok, has, lacks, { st, hub, L }) => {
   ok(hide("Password", 12345) === H && hide("Password", "no1") === H && hide("Password", "any") === H, "secrets: ... but not one given as a number, or with such a word in it");
   ok(hide("AdditionalHeaders", "X-Api-Key=" + V + "\nAccept=json") === "X-Api-Key=(hidden)\nAccept=json" && hide("TokenEndpointParameters", "grant_type=password&client_secret=" + V) === "grant_type=password&client_secret=(hidden)" &&
     hide("Url", "https://me:" + V + "@acme.example/a?x=1&code=" + V) === "https://(hidden)@acme.example/a?x=1&code=(hidden)", "secrets: one inside headers, parameters and an address");
-  bad = [["HttpHeaders", "Authorization="], ["HeaderParams", "Authorization="], ["AdditionalHeadersParam", "Authorization="], ["QueryParams", "a=1&api_key="], ["UrlParameter", "a=1&api_key="], ["EndpointParams", "a=1&api_key="], ["ConnectionString", "Server=a;Password="], ["CustomAddressData", "a=1&client_secret="], ["Uri", "https://a.example/?api_key="], ["RestRootEndPoint", "https://a.example/?api_key="],
-    ["ADDITIONAL_HEADERS", "Authorization="], ["C7_TOKEN_ENDPOINT_PARAMETERS", "a=1&api_key="], ["CUSTOM_ADDRESS_DATA", "a=1&client_secret="], ["C8_REST_ROOT_END_POINT", "https://a.example/?api_key="]].filter(([n, t]) => hide(n, t + V) !== t + H);
+  bad = [["HttpHeaders", "Authorization="], ["HeaderParams", "Authorization="], ["AdditionalHeadersParam", "Authorization="], ["QueryParams", "api_key="], ["UrlParameter", "api_key="], ["EndpointParams", "api_key="], ["ConnectionString", "Server=a;Password="], ["CustomAddressData", "client_secret="], ["Uri", "https://a.example/?api_key="], ["RestRootEndPoint", "https://a.example/?api_key="],
+    ["ADDITIONAL_HEADERS", "Authorization="], ["C7_TOKEN_ENDPOINT_PARAMETERS", "api_key="], ["CUSTOM_ADDRESS_DATA", "client_secret="], ["C8_REST_ROOT_END_POINT", "https://a.example/?api_key="]].filter(([n, t]) => hide(n, t + V) !== t + H);
   ok(!bad.length, "secrets: ... in each field that can hold one", JSON.stringify(bad));
   bad = ["Authorization", "password", "pwd", "client_secret", "X-Api-Key", "api key", "id_token", "signature", "Cookie", "X-Session", "credential", "sig", "code", "key"].filter((w) => hide("AdditionalHeaders", "a=1," + w + "=" + V) !== "a=1," + w + "=(hidden)")
     .concat(["Accept", "grant_type", "keyword", "postcode", "signal"].filter((w) => hide("AdditionalHeaders", w + "=" + V) !== w + "=" + V));
@@ -35,6 +35,78 @@ module.exports = async (ok, has, lacks, { st, hub, L }) => {
   bad = ["Header", "HEADER", "ColumnHeader", "C1_COLUMN_HEADER", "AddressData", "ADDRESS_DATA", "Note"].filter((n) => hide(n, "Code: 5, Signature: Jo") !== "Code: 5, Signature: Jo");
   ok(!bad.length, "secrets: ... and so do a caption, a message's text and a postal address", bad);
   ok(hide("ParameterValue", "^\tx1") === H && hide("Note", "#\tx1") === H && hide("Note", "^x1") === "^x1" && hide("Note", "a ^\tx1") === "a ^\tx1", "secrets: one that IFS has encrypted, whatever its field");
+
+  // ---- inside XML and JSON: an integration message's text, and how it is to be sent
+  const xml = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;"), json = JSON.stringify;   // as IFS writes one text into another
+  const wrong = (list) => list.filter(([given, to]) => hide("MESSAGE_TEXT", given) !== (to === undefined ? given : to)).map(([given]) => given + "  ->  " + hide("MESSAGE_TEXT", given));
+  const all = (t) => [t, t.split(V).join(H)];
+  const one = "<A><Password>" + V + "</Password><b:Token x=\"1\">" + V + "</b:Token><Name>acme</Name></A>", two = json({ client_id: "acme", client_secret: V, access_token: V, sasToken: V, "Ocp-Apim-Subscription-Key": V, order: "1" });
+  bad = wrong([one, two, "<a user=\"u\" password=\"" + V + "\" note='n'/>", "<a apiKey = '" + V + "' b=\"2\">text</a>", "<A>\r\n  <CLIENT_SECRET>\r\n    " + V + "</CLIENT_SECRET>\r\n</A>", json({ a: { password: V }, b: [{ token: V, c: 1 }] }, null, 2)].map(all));
+  ok(!bad.length, "secrets: inside XML and JSON, by its name", bad);
+  bad = wrong([["<A><Password><![CDATA[" + V + "<b>]]></Password></A>", "<A><Password><![CDATA[(hidden)]]></Password></A>"], ["<A><Password><!-- old -->" + V + "</Password></A>", "<A><Password><!-- old -->(hidden)</Password></A>"],
+    ["<A><Password>" + V + "&lt;b&gt;&amp;</Password><B>1</B></A>", "<A><Password>(hidden)</Password><B>1</B></A>"], [json({ password: V + "\"q\\", b: "1" }), json({ password: H, b: "1" })]]);
+  ok(!bad.length, "secrets: ... as a whole, whatever signs are in it", bad);
+  bad = wrong(["<A><B>" + xml(one) + "</B></A>", "<A><B>" + xml("<X><B>" + xml(one) + "</B></X>") + "</B></A>", json({ body: two, z: "kept" }), json({ body: json({ in: two }) }), json({ xml: one + "\n<login password=\"" + V + "\"/>" }), "<A><B>" + xml(two) + "</B><C>" + two + "</C></A>"].map(all)
+    .concat([[json({ body: json({ password: V + "\"q\\", b: "1" }), z: "kept" }), json({ body: json({ password: H, b: "1" }), z: "kept" })], ["<A><B>" + xml("<Password>" + V + "&lt;b</Password>") + "</B></A>", "<A><B>" + xml("<Password>(hidden)</Password>") + "</B></A>"]]));
+  ok(!bad.length, "secrets: ... and in one that is a text in another", bad);
+  bad = wrong(["<add key=\"Authorization\" value=\"" + V + "\"/>", "<Param name=\"ApiKey\">" + V + "</Param>", "<H><Name>Authorization</Name>\n<Value>" + V + "</Value><Name>Accept</Name><Value>json</Value></H>", json([{ key: "Authorization", value: V }, { key: "Accept", value: "json" }]), json({ a: json([{ key: "X-Api-Key", value: V }]) })].map(all));
+  ok(!bad.length, "secrets: ... by the name beside it", bad);
+  bad = wrong([[json({ Authorization: ["Bearer " + V, V], b: ["1"] }), json({ Authorization: [H], b: ["1"] })], [json({ password: 12345, b: 5 }), json({ password: H, b: 5 })], [json({ x: json({ password: 12345 }) }), json({ x: json({ password: H }) })],
+    [json({ url: "https://me:" + V + "@acme.example/a?code=" + V }), json({ url: "https://(hidden)@acme.example/a?code=(hidden)" })], ["<Url>https://acme.example/a?b=1&amp;code=" + V + "</Url>", "<Url>https://acme.example/a?b=1&amp;code=(hidden)</Url>"],
+    [json({ headers: "Accept: json\r\nAuthorization: Bearer " + V + "\r\nX-Acme: 1" }), json({ headers: "Accept: json\nAuthorization: Bearer (hidden)\nX-Acme: 1" })]]);
+  ok(!bad.length, "secrets: ... in a list, as a number, in an address and among headers", bad);
+  bad = wrong([["me</Name><Token>" + V, "me</Name><Token>(hidden)"], ["bc\",\"note\":\"n\",\"client_secret\":\"" + V, "bc\",\"note\":\"n\",\"client_secret\":\"(hidden)"], ["ue=\"1\"/><login password=\"" + V, "ue=\"1\"/><login password=\"(hidden)"], ["EF>1</KEY_REF><AUTH_PARAMS>" + V, "EF>1</KEY_REF><AUTH_PARAMS>(hidden)"], ["<A><Password><![CDATA[" + V, "<A><Password><![CDATA[(hidden)"],
+    ["grant_type=password&client_id=acme&client_secret=" + V + ",b&scope=a", "grant_type=password&client_id=acme&client_secret=(hidden)&scope=a"]]);
+  ok(!bad.length && hide("PARAMETERS", "me=\"1\"/><AUTH_PARAMS>" + V) === "me=\"1\"/><AUTH_PARAMS>(hidden)", "secrets: ... in a part of one, and in a form", bad);
+  bad = wrong([json({ public_key: V, token_type: "Bearer", code: V, key: V, name: "password", password: "", secret: null, api_key: true, pwd: "false", secretary: V }), "<A><TokenType>x</TokenType><Code>5</Code><Key>5</Key><SignatureValue>" + V + "</SignatureValue><Password/>5<Password a=\"1\"/>6<Password></Password><PasswordSet>true</PasswordSet><Note><![CDATA[a < b]]></Note><Credentials><User>x</User></Credentials></A>",
+    "<a password=\"&NEW:PASSWORD\"/>", "<Password>&OLD:PASSWORD</Password>", json({ Authorization: "Bearer ${token}", api_key: "<<CONFIG:ACME>>" }), "<e key=\"Authorization\">Basic &lt;&lt;CONFIG:ACME&gt;&gt;</e>", "a < b && c > d", "{ [ not closed \"password\"", "<!DOCTYPE html><p>Password: " + V + "</p>"].map((t) => [t]));
+  ok(!bad.length, "secrets: ... but nothing else, nor what is put in when it is sent", bad);
+  // how a REST call is to be made, as IFS keeps it with the message
+  const params = (key, auth, more) => "<PARAMETERS><URL_PARAMS/><CALLBACK_FUNC>Acme_API.Done</CALLBACK_FUNC><HTTP_REQ_HEADERS>Accept:json,X-Acme-Key:" + key + "</HTTP_REQ_HEADERS><QUERY_PARAMS>" + xml("a=1&sig=" + key) + "</QUERY_PARAMS><HEADER_PARAMS>" + xml("<X><Authorization>" + key + "</Authorization><X-Acme-Key>" + key + "</X-Acme-Key><X-Acme>1</X-Acme></X>") + "</HEADER_PARAMS><AUTH_PARAMS>" + auth + "</AUTH_PARAMS>" + (more || "") + "</PARAMETERS>";
+  ok(hide("PARAMETERS", params(V, "PEE+PC9BPg==")) === params(H, H) && hide("Note", params(V, "PEE+PC9BPg==")) === params(H, H), "secrets: ... and how it is to be sent", hide("PARAMETERS", params(V, "PEE+PC9BPg==")));
+  // the answer to one, with its headers behind it: <status>#<the body's length in bytes>#<body><headers>
+  const token = json({ name: "\u00e9\u20ac", access_token: V }), size = "200#" + Buffer.byteLength(token) + "#", hidden = all(token)[1];
+  bad = wrong([[size + token + "connection:keep-alive\r\nset-cookie:SID=" + V + "; Path=/, " + V + "\r\nx-acme:1", size + hidden + "connection:keep-alive\r\nset-cookie:(hidden)\r\nx-acme:1"],
+    [size + token + "date:Wed, 21 Oct 2026 07:28:00 GMTset-cookie:SID=" + V + "; Path=/x-acme:1", size + hidden + "date:Wed, 21 Oct 2026 07:28:00 GMTset-cookie:(hidden)"],
+    ["401#0#x-acme-key: " + V, "401#0#x-acme-key: (hidden)"], [size + token + "key:" + V, size + hidden + "key:(hidden)"], ["200#" + one.length + "#" + one + "set-cookie:", "200#" + one.length + "#" + all(one)[1] + "set-cookie:"], ["200#12#a=1&sig=" + V + "x-acme:1", "200#12#a=1&sig=(hidden)x-acme:1"],
+    ["200#16#Set-Cookie: nonex-acme:1"], ["200#90000#" + token, "200#90000#" + hidden], ["200#2#OK" + json({ password: V }), "200#2#OK" + json({ password: H })], ["1200#2#OKset-cookie:a"],
+    ["200#36#{\"a\":\"\\/b?c=1\",\"password\":\"" + V + "x1y\"}location:https://me:" + V + "@acme.example/a?b=1", "200#36#{\"a\":\"/b?c=1\",\"password\":\"(hidden)\"}location:https://(hidden)@acme.example/a?b=1"], ["200#14#a=\\/b&sig=" + V + "x-acme:1", "200#14#a=/b&sig=(hidden)x-acme:1"], ["200#7#a=\\/b=1location:https:\\/\\/acme.example"]]);
+  ok(!bad.length && hide("Note", size + token) === size + hidden, "secrets: ... and what was answered, with its headers", bad);
+  const lineOf = (o) => hideLogins("ApplicationMessageHandling.svc/AddressLabelSet", { value: [{ Options: o }] });
+  bad = [["Authorization=Basic " + V + "== http_method:POST\nX-Acme=1\nX-Acme-Key=" + V + "," + V, "Authorization=Basic (hidden)\nX-Acme=1\nX-Acme-Key=(hidden)"], ["Authorization=ClientCredentials client_id:a client_secret:" + V + " endpoint_token_parameters:a=1,b http_method:POST", "Authorization=ClientCredentials (hidden)"],
+    ["X-Api-Key=" + V, "X-Api-Key=(hidden)"], [" http_method:NONE\r\nX-Acme=1,X-Api-Key=" + V, "http_method:NONE\r\nX-Acme=1,X-Api-Key=(hidden)"], ["FILE_NAME=a.pdf\nSUBJECT=Your order, 5"]].filter(([o, to]) => lineOf(o).body.value[0].Options !== (to || o) || lineOf(o).note !== (to ? "(hidden) stands for a password or key, which is not shown here." : ""));
+  ok(!bad.length, "secrets: ... and what an address line has for it", bad.map(([o]) => json(lineOf(o))));
+  bad = [["AddressData", "https://me:" + V + "@acme.example/a?code=" + V, "https://(hidden)@acme.example/a?code=(hidden)"], ["AddressData", "https://acme.example/a?b=1&part_key=5"], ["AddressData", "https://acme.example/a?subscription-key=" + V, "https://acme.example/a?subscription-key=(hidden)"], ["@odata.nextLink", "https://acme.example/a?skiptoken=5"], ["Url", "https://acme.example/a?$skiptoken=5&%24skiptoken=5"], ["Url", "https://me@acme.example:" + V + "@files.acme.example/a", "https://(hidden)@files.acme.example/a"], ["Url", "https://me:" + V + "\"< \\@acme.example/a", "https://(hidden)@acme.example/a"], ["AdditionalHeaders", "X-Api-Key=,X-Acme-Token=${token}"]].filter(([f, v, to]) => hide(f, v) !== (to || v));
+  ok(!bad.length, "secrets: ... and an address, in any field", bad);
+  // ... and one in the middle of a text: whole or not, as code puts it together, and as JSON writes it
+  const within = (list) => list.filter(([t, to = t]) => ["ERROR_TEXT", "MessageText"].some((f) => { const got = hide(f, t); return got !== to || hide(f, got) !== got || (to !== t && !isHidden("Note", got)); })).map(([t]) => t + "  ->  " + hide("ERROR_TEXT", t) + "  |  " + hide("MessageText", t));
+  bad = within(["Server returned HTTP response code: 403 for URL: https://acme.example/geo?address=Main+St&api_key=" + V, "no protocol: maps/geo?address=Main St&api_key=" + V, "Not found: 'https://acme.example/a?b=1&code=" + V + "'", "Referer <https://acme.example/a#access_token=" + V + "&x=1>",
+    "See (https://acme.example/a?code=" + V + "), or [https://acme.example/b?key=" + V + "].", "Sent: client_id=acme&client_secret=" + V + "&scope=a", "Sent: client_secret=" + V + "&client_id=acme, and refused", "x https://acme.example/a?access_key=" + V + "&app_key=" + V].map(all));
+  ok(!bad.length, "secrets: ... and in the middle of a text, such as an error", bad);
+  bad = within([["Could not connect to https://me:" + V + "@files.acme.example/in", "Could not connect to https://(hidden)@files.acme.example/in"], ["bad port: ftp://me:" + V + "/x#y@files.acme.example/in!", "bad port: ftp://(hidden)@files.acme.example/in!"], ["x https://me@acme.example:o'" + V + "@files.acme.example/a", "x https://(hidden)@files.acme.example/a"],
+    ["x https://acme.example/a?password=o'" + V + ",b=1", "x https://acme.example/a?password=(hidden),b=1"]]);
+  ok(!bad.length, "secrets: ... with a login, also one that makes the address a wrong one", bad);
+  bad = within(["url_ := 'https://acme.example/a?b=1&code=" + V + "'; x_ := 1;", "url_ := url_ || '&api_key=" + V + "' || y_;", "url_ := url_ || &apos;&amp;api_key=" + V + "&apos;;", "{\"note\":\"see https://acme.example/a?code=" + V + "\\nnext\"}", "<A><Note>see https://acme.example/a?b=1&amp;code=" + V + "</Note></A>", "<A><B>&lt;Note&gt;see https://acme.example/a?code=" + V + "&lt;/Note&gt;&lt;C&gt;1&lt;/C&gt;</B></A>"].map(all));
+  ok(!bad.length, "secrets: ... in code, and inside XML and JSON", bad);
+  const B = "\\", UNI = B + "u00";   // {"a":"https:\/\/acme.example\/a?b=1\u0026code=5"}: the same to JSON as without them
+  bad = within([["{\"note\":\"see https:" + B + "/" + B + "/me:" + V + "@acme.example" + B + "/a?b=1" + UNI + "26code" + UNI + "3d" + V + "\"}", "{\"note\":\"see https://(hidden)@acme.example/a?b=1&code=(hidden)\"}"], ["{\"url\":\"https:" + B + "/" + B + "/me:" + V + "@acme.example\"}", "{\"url\":\"https://(hidden)@acme.example\"}"],
+    ["{\"a\":\"{" + UNI + "22password" + UNI + "22:" + UNI + "22" + V + UNI + "22," + UNI + "22b" + UNI + "22:1}\"}", json({ a: json({ password: H, b: 1 }) })], ["{\"a\":\"" + UNI + "3cPassword" + UNI + "3E" + V + UNI + "3c/Password" + UNI + "3e\"}", "{\"a\":\"<Password>(hidden)</Password>\"}"],
+    ["{\"a\":\"{" + UNI + "22b" + UNI + "22:" + UNI + "22{" + B + UNI + "22password" + B + UNI + "22:" + B + UNI + "22" + V + B + UNI + "22}" + UNI + "22}\"}", json({ a: json({ b: json({ password: H }) }) })], ["{\"a\":\"https:" + B + "/" + B + "/acme.example" + B + "/a?b=1" + UNI + "26c=2\"}"], ["C:" + B + "temp" + B + "/a and " + B + B + "acme"]]);
+  ok(!bad.length, "secrets: ... however JSON writes the signs in it", bad);
+  bad = within(["https://acme.example:8080/users/me@acme.example/send failed", "https://acme.example/users/me@acme.example/send failed", "https://acme.example:/users/me@acme.example failed", "https://[::1]:8080/users/me@acme.example failed", "https://acme.example/a?user=me@acme.example&x=1 failed", "x https://&NEW:HOST/users/me@acme.example", "x https://${host}:${port}/users/me@acme.example", "x https://acme.example:${port}/users/me@acme.example",
+    "mailto:me@acme.example?subject=x y", "jdbc:oracle:thin:@//acme.example:1521/x y", "url_ := 'https://'||user_||':'||pw_||'@acme.example';", "url_ := 'https://acme.example/a?code='||code_||'&key='||key_||'&x=1';", "SELECT * FROM a WHERE key=&KEY AND code = '&CODE'",
+    "x https://acme.example/a?code=&NEW:CODE&x=1 or ?code=${code} or ?code=<<CONFIG:ACME>>", "x https://acme.example/a?$filter=Key&$skiptoken=5&%24skiptoken=5&part_key=5&keyword=x&postcode=1", "Why? Code=5, Key=7, R&D key=5", "password=" + V].map((t) => [t]));
+  ok(!bad.length, "secrets: ... but no other @, no other part of an address, and nothing that is put in later", bad);
+  ok(hide("ConnectionString", "AccountName=acme;AccountKey=" + V + ";SharedAccessKey=" + V + ";EndpointSuffix=a") === "AccountName=acme;AccountKey=(hidden);SharedAccessKey=(hidden);EndpointSuffix=a", "secrets: ... and the keys of a connection string", hide("ConnectionString", "AccountName=acme;AccountKey=" + V + ";SharedAccessKey=" + V));
+  // in any other field, a text that begins like one: a part of one, and PL/SQL that writes one, is not known by it
+  const code = "DECLARE\n  x_ CLOB := '{\"password\":\"" + V + "\"}';\nBEGIN\n  y_ := '<Password>' || pw_ || '</Password>';\nEND;";
+  ok(hide("Note", " " + one) === " " + all(one)[1] && hide("Note", two) === all(two)[1] && hide("Note", xml(one)) === xml(all(one)[1]) && hide("SqlStatement", code) === code && hide("Note", "a " + one) === "a " + one, "secrets: ... in any other field when it begins like one, and never in PL/SQL");
+  const started = Date.now();
+  hide("MESSAGE_TEXT", "<a>" + "<a><!--".repeat(100000)); hide("MESSAGE_TEXT", "<a " + "&lt;a b=&quot;".repeat(100000)); hide("MESSAGE_TEXT", "{\"password\":\"" + "\\\"".repeat(100000));
+  ok(Date.now() - started < 8000, "secrets: ... also a long one with nothing closed in it", Date.now() - started);
+  const later = Date.now();
+  for (const long of ["://a:b".repeat(40000), "://" + "a:".repeat(300000), "?a=1".repeat(200000), "&code=1".repeat(100000), "a=b/".repeat(200000) + "&c=1", "\\".repeat(300000), "?" + "auth".repeat(100000) + "=x", "?a=1 " + "A1b+/".repeat(1000000), "?a=" + ".".repeat(500000), "?a=" + ")".repeat(500000)]) hide("Note", long);
+  ok(Date.now() - later < 8000, "secrets: ... nor a long text with addresses", Date.now() - later);
 
   // ---- a value that another field of its row names: the history log, settings
   const of = (row, asked) => valuesOf(Object.entries(row), asked || []), K = "API_KEY";
@@ -92,6 +164,8 @@ module.exports = async (ok, has, lacks, { st, hub, L }) => {
   has(r, "\n" + NOTE + "shown here.\n", "secrets: ... and it says so");
   lacks(r, "REST action", "secrets: ... not as an event action's login");
   const as = (q, col) => hideInRows([{ [col]: V }], q).rows[0][col];
+  const part = hideInRows([{ C1_PART: "bc\",\"client_secret\":\"" + V, C2_O: "X-Api-Key=" + V, C3_B: "bc\",\"client_secret\":\"" + V, C4_N: "bc\",\"client_secret\":\"" + V }], "SELECT DBMS_LOB.SUBSTR(message_text, 4000, 4001) AS part, options AS o, UTL_RAW.CAST_TO_VARCHAR2(DBMS_LOB.SUBSTR(message_value, 2000, 1)) b, SUBSTR(note, 5) AS n FROM t").rows[0];
+  ok(json(part) === json({ C1_PART: "bc\",\"client_secret\":\"(hidden)", C2_O: "X-Api-Key=(hidden)", C3_B: "bc\",\"client_secret\":\"(hidden)", C4_N: "bc\",\"client_secret\":\"" + V }), "secrets: a query for a part of a message's text", json(part));
   bad = [["SELECT api_key AS k, name FROM a", "C1_K"], ["SELECT name, r.api_key k\nFROM a r", "C2_K"], ["SELECT api_key \"My key\", 1 x FROM a", "C1_MY_KEY"], ["SELECT api_key AS \"k\" FROM a", "C1_k"], ["WITH q AS (SELECT password AS p FROM a) SELECT p FROM q", "C1_P"], ["select client_secret url from a", "C1_URL"]].filter(([q, col]) => as(q, col) !== H);
   bad = bad.concat([["SELECT api_key_type AS k, api_key FROM a", "C1_K"], ["SELECT name AS n FROM password p", "C1_N"], ["SELECT LENGTH(api_key) AS k FROM a", "C1_K"], [undefined, "C1_K"]].filter(([q, col]) => as(q, col) !== V));
   ok(!bad.length, "secrets: a query that gives the column another name", JSON.stringify(bad));
@@ -111,6 +185,26 @@ module.exports = async (ok, has, lacks, { st, hub, L }) => {
   ok(!bad.length, "secrets: ... under other names, through a function, or by what was asked for", JSON.stringify(bad));
   ok(was("SELECT note AS was, note_value AS api_key FROM t", { C2_API_KEY: V }) === V && hideInRows([{ C1_API_KEY: V, C2_VALUE: V }], "SELECT note_value AS api_key, password AS value FROM t").rows[0].C1_API_KEY === H && hideInRows([{ C2_VALUE: V }], "SELECT note_value AS api_key, password AS value FROM t").rows[0].C2_VALUE === H,
     "secrets: ... nor does a name for a value show a key, whichever of the two names says it is one");
+
+  // ---- an event's SQL: shown as it is, as it is changed there; a plain read of it hides a key in an address
+  const act = st.actions.find((x) => x.EventId === "C_ORDER_CHECK" && x.ActionNumber === "1"), kept1 = act.SqlStatement, FILTER = "EventActionHandling.svc/FndEventActions?$filter=EventLuName eq 'CustomerOrder' and EventId eq 'C_ORDER_CHECK'";
+  act.SqlStatement = "BEGIN\n  Acme_API.Call('https://acme.example/a?b=1&code=" + V + "');\nEND;";
+  r = await L.events(hub, { event: "C_ORDER_CHECK" });
+  ok(r.includes("Acme_API.Call('https://acme.example/a?b=1&code=" + V + "');") && !r.includes("not shown here"), "secrets: an event's SQL is shown as it is, and nothing is said to be left out", r);
+  r = await L.get(hub, { path: FILTER });
+  ok(r.includes("Acme_API.Call('https://acme.example/a?b=1&code=(hidden)');") && !r.includes(V), "secrets: ... and a plain read hides a key in it", r);
+  act.SqlStatement = kept1;
+
+  // ---- "(hidden)" given back in SQL that was copied from an answer: it takes no real one's place
+  ok(["see https://acme.example/a?b=1&code=(hidden)", "https://(hidden)@acme.example", "see https://(hidden)@acme.example", "<Password>(hidden)</Password>"].every((t) => isHidden("sql", t)) && !isHidden("sql", "x_ := '(hidden)';") && !isHidden("sql", "https://acme.example/a?code=1"), "secrets: which SQL has one");
+  const URL_SQL = "BEGIN\n  x_ := 'https://acme.example/a?code=(hidden)';\nEND;", IN_SQL = "The SQL has \"(hidden)\" in it, which these tools show in place of a password or key: put the real one there.", sentBefore = writes();
+  const NEW = { lu: "CustomerOrder", event_id: "C_KEYS", table: "CUSTOMER_ORDER_TAB", fire_on: ["new"] }, FIRST = { lu: "CustomerOrder", event_id: "C_ORDER_CHECK", action_number: "1" };
+  has(await L.createEvent(hub, Object.assign({ action: { sql: URL_SQL, enabled: false }, apply: true }, NEW)), IN_SQL + " Nothing changed.", "secrets: (hidden) is refused - a new event's SQL");
+  has(await L.setAction(hub, Object.assign({ sql: URL_SQL, apply: true }, FIRST)), IN_SQL + " Nothing changed.", "secrets: (hidden) is refused - an action's SQL");
+  has(await L.quickReport(hub, { title: "Keys", sql: "SELECT 'https://(hidden)@acme.example' AS a FROM dual", apply: true }), IN_SQL + " Nothing was saved.", "secrets: (hidden) is refused - a Quick Report's SQL");
+  ok(writes() === sentBefore, "secrets: ... and nothing was sent", writes() - sentBefore);
+  has(await L.setAction(hub, Object.assign({ sql: "BEGIN\n  x_ := '(hidden)';\nEND;" }, FIRST)), "Dry run", "secrets: ... but not the word alone");
+  has(await L.createEvent(hub, Object.assign({ parameters: { new: ["ORDER_NO"] } }, NEW)), "Dry run", "secrets: ... nor an event without an action");
 
   // ---- a query's file
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ifs-keys-")), file = path.join(dir, "a.csv");
